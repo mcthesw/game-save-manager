@@ -426,6 +426,23 @@ impl CloudArchiveMaterializer {
             Err(ManifestRepositoryError::DeletedGame(game)) => Err(
                 MaterializationError::DeletionRegistry(DeletionRegistryError::GameDeleted(game)),
             ),
+            Err(ManifestRepositoryError::Manifest(ManifestError::ExpectedLive(id))) => {
+                if let Ok(fresh) = self.repository().load_fresh().await
+                    && fresh
+                        .games
+                        .get(&final_game_id)
+                        .and_then(|game| game.snapshots.get(&id))
+                        .is_some_and(|node| !node.state.is_live())
+                {
+                    self.operator
+                        .delete(&remote_path)
+                        .await
+                        .map_err(BackendError::from)?;
+                }
+                return Err(
+                    ManifestRepositoryError::Manifest(ManifestError::ExpectedLive(id)).into(),
+                );
+            }
             Err(error) => return Err(error.into()),
         };
         if let Err(error) = outcome {
