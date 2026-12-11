@@ -28,6 +28,7 @@ pub fn extra_info_namespace_file(
 
 fn validate_extra_info_namespace(namespace: &str) -> Result<(), BackupError> {
     let valid = !namespace.is_empty()
+        && !namespace.chars().all(|ch| ch == '.')
         && namespace
             .chars()
             .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.'));
@@ -44,8 +45,7 @@ fn validate_extra_info_file_name(file_name: &str) -> Result<(), BackupError> {
     let valid = !file_name.is_empty()
         && !file_name.contains('/')
         && !file_name.contains('\\')
-        && file_name != "."
-        && file_name != "..";
+        && !file_name.chars().all(|ch| ch == '.');
     if valid {
         Ok(())
     } else {
@@ -65,7 +65,15 @@ mod tests {
             assert!(validate_extra_info_namespace(namespace).is_ok());
         }
 
-        for namespace in ["", "../plugin", "plugin/data", "plugin data"] {
+        for namespace in [
+            "",
+            ".",
+            "..",
+            "...",
+            "../plugin",
+            "plugin/data",
+            "plugin data",
+        ] {
             assert!(validate_extra_info_namespace(namespace).is_err());
         }
     }
@@ -76,7 +84,7 @@ mod tests {
             assert!(validate_extra_info_file_name(file_name).is_ok());
         }
 
-        for file_name in ["", ".", "..", "../manifest.json", "metadata\\1.json"] {
+        for file_name in ["", ".", "..", "...", "../manifest.json", "metadata\\1.json"] {
             assert!(validate_extra_info_file_name(file_name).is_err());
         }
     }
