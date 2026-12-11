@@ -129,11 +129,12 @@ impl GameManifest {
         acting_device: &str,
         kind: DeletionKind,
     ) -> Result<bool, ManifestError> {
-        let node = self
+        let state = &self
             .snapshots
-            .get_mut(snapshot_id)
-            .ok_or_else(|| ManifestError::MissingSnapshot(snapshot_id.to_string()))?;
-        match &node.state {
+            .get(snapshot_id)
+            .ok_or_else(|| ManifestError::MissingSnapshot(snapshot_id.to_string()))?
+            .state;
+        match state {
             SnapshotState::FinalTombstone { kind: existing } if existing == &kind => {
                 return Ok(false);
             }
@@ -142,9 +143,17 @@ impl GameManifest {
             {
                 return Ok(false);
             }
-            SnapshotState::Live(_) => {}
+            SnapshotState::Live(_) => {
+                if kind == DeletionKind::Retention {
+                    self.ensure_retention_deletable(snapshot_id)?;
+                }
+            }
             _ => return Err(ManifestError::DeletionConflict(snapshot_id.to_string())),
         }
+        let node = self
+            .snapshots
+            .get_mut(snapshot_id)
+            .expect("snapshot existence was verified above");
         node.state = SnapshotState::PendingTombstone(PendingTombstone {
             kind,
             acting_device: acting_device.to_string(),

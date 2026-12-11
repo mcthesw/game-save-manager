@@ -69,7 +69,7 @@ impl ServiceContext {
         }
 
         let deleted = match limit {
-            Some(limit) => self.enforce_retention_now(game_id, limit).await?,
+            Some(_) => self.enforce_retention_now(game_id).await?,
             None => 0,
         };
         Ok(SnapshotRetentionOutcome { limit, deleted })
@@ -121,7 +121,7 @@ impl ServiceContext {
         })
         .await?;
         let deleted = match (protected, limit) {
-            (false, Some(limit)) => self.enforce_retention_now(game_id, limit).await?,
+            (false, Some(_)) => self.enforce_retention_now(game_id).await?,
             _ => 0,
         };
         Ok(SnapshotRetentionOutcome { limit, deleted })
@@ -152,12 +152,11 @@ impl ServiceContext {
     async fn enforce_retention_now(
         &self,
         game_id: &str,
-        limit: u32,
     ) -> Result<usize, CloudLibraryServiceError> {
         let outcome = self
             .retention_coordinator()
             .await?
-            .enforce_retention(game_id, limit)
+            .enforce_shared_retention(game_id)
             .await?;
         if !outcome.tombstones.is_empty()
             && let Some(game) = get_config()?

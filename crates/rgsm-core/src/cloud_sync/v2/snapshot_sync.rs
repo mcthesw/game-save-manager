@@ -9,8 +9,9 @@ use super::{
     ArchiveIntegrity, ArchiveIntegrityError, CLOUD_MANIFEST_PATH, CloudArchiveMaterializer,
     CloudManifest, CloudManifestRepository, DeletionKind, DeletionRegistryError,
     DeletionRegistryRepository, GameManifest, ManifestError, ManifestRepositoryError,
-    SnapshotDeletionLifecycle, SnapshotDeletionLifecycleError, SnapshotNode,
-    SnapshotRetentionPlanner, SnapshotRetentionPlannerError, SnapshotState,
+    SharedLibraryRepository, SharedLibraryRepositoryError, SnapshotDeletionLifecycle,
+    SnapshotDeletionLifecycleError, SnapshotNode, SnapshotRetentionPlanner,
+    SnapshotRetentionPlannerError, SnapshotState,
 };
 use crate::backup::{GameSnapshots, Snapshot, archive_path};
 use crate::device::DeviceId;
@@ -239,6 +240,44 @@ impl SnapshotSyncCoordinator {
         game_id: &str,
         automatic_snapshots_per_branch: u32,
     ) -> Result<RetentionEnforcementOutcome, SnapshotSyncError> {
+        self.enforce_retention_inner(game_id, Some(automatic_snapshots_per_branch), false)
+            .await
+    }
+
+    /// Enforce the current Shared Library retention policy for `game_id`.
+    ///
+    /// Already-committed `PendingTombstone` items owned by this device always
+    /// finish cleanup. Before creating each new `PendingTombstone`, the live
+    /// remote `SharedLibrary` is reloaded so disabling retention or raising the
+    /// limit on another device stops or replans the remaining batch.
+    pub async fn enforce_shared_retention(
+        &self,
+        game_id: &str,
+    ) -> Result<RetentionEnforcementOutcome, SnapshotSyncError> {
+        let initial_limit =
+            match SharedLibraryRepository::new(self.operator.clone(), self.max_attempts)
+                .load()
+                .await
+            {
+                Ok(library) => library
+                    .games
+                    .iter()
+                    .find(|game| game.storage_key == game_id)
+                    .and_then(|game| game.snapshot_retention)
+                    .map(|policy| policy.automatic_snapshots_per_branch),
+                Err(SharedLibraryRepositoryError::Missing) => None,
+                Err(error) => return Err(error.into()),
+            };
+        self.enforce_retention_inner(game_id, initial_limit, true)
+            .await
+    }
+
+    async fn enforce_retention_inner(
+        &self,
+        game_id: &str,
+        initial_limit: Option<u32>,
+        verify_shared_policy: bool,
+    ) -> Result<RetentionEnforcementOutcome, SnapshotSyncError> {
         self.materializer.ensure_game_allowed(game_id)?;
         let lifecycle = SnapshotDeletionLifecycle::new(
             self.operator.clone(),
@@ -273,27 +312,82 @@ impl SnapshotSyncCoordinator {
             deleted += 1;
         }
 
-        manifest = self.repository().load().await?;
-        let Some(game) = manifest.games.get(game_id) else {
-            return Ok(RetentionEnforcementOutcome::default());
-        };
-        let plan = SnapshotRetentionPlanner::plan(game, automatic_snapshots_per_branch as usize)?;
-        for snapshot_id in &plan.candidates {
-            lifecycle
-                .delete_retention_snapshot(game_id, snapshot_id)
-                .await?;
-            deleted += 1;
+        if let Some(mut current_limit) = initial_limit {
+            let mut replans = 0usize;
+            'retention: loop {
+                manifest = if replans == 0 {
+                    self.repository().load().await?
+                } else {
+                    self.repository().load_fresh().await?
+                };
+                let Some(game) = manifest.games.get(game_id) else {
+                    break;
+                };
+                let plan = SnapshotRetentionPlanner::plan(game, current_limit as usize)?;
+                if plan.candidates.is_empty() {
+                    break;
+                }
+                for snapshot_id in &plan.candidates {
+                    if verify_shared_policy {
+                        match self.live_retention_limit(game_id).await? {
+                            LiveRetentionPolicy::Unchanged => {}
+                            LiveRetentionPolicy::Disabled => break 'retention,
+                            LiveRetentionPolicy::Limit(limit) if limit == current_limit => {}
+                            LiveRetentionPolicy::Limit(limit) => {
+                                current_limit = limit;
+                                replans += 1;
+                                if replans > self.max_attempts {
+                                    break 'retention;
+                                }
+                                continue 'retention;
+                            }
+                        }
+                    }
+                    lifecycle
+                        .delete_retention_snapshot(game_id, snapshot_id)
+                        .await?;
+                    deleted += 1;
+                }
+                break;
+            }
         }
-        let tombstones = self
-            .materializer
-            .converge_local_tombstones()
-            .await?
-            .remove(game_id)
-            .unwrap_or_default();
+        let tombstones = if deleted > 0 {
+            self.materializer
+                .converge_local_tombstones()
+                .await?
+                .remove(game_id)
+                .unwrap_or_default()
+        } else {
+            BTreeSet::new()
+        };
         Ok(RetentionEnforcementOutcome {
             deleted,
             tombstones,
         })
+    }
+
+    async fn live_retention_limit(
+        &self,
+        game_id: &str,
+    ) -> Result<LiveRetentionPolicy, SnapshotSyncError> {
+        let shared = SharedLibraryRepository::new(self.operator.clone(), self.max_attempts);
+        match shared.load_fresh().await {
+            Ok(library) => Ok(
+                match library
+                    .games
+                    .iter()
+                    .find(|game| game.storage_key == game_id)
+                    .and_then(|game| game.snapshot_retention)
+                {
+                    Some(policy) => {
+                        LiveRetentionPolicy::Limit(policy.automatic_snapshots_per_branch)
+                    }
+                    None => LiveRetentionPolicy::Disabled,
+                },
+            ),
+            Err(SharedLibraryRepositoryError::Missing) => Ok(LiveRetentionPolicy::Unchanged),
+            Err(error) => Err(error.into()),
+        }
     }
 
     pub(crate) async fn publish_local_node(
@@ -684,6 +778,14 @@ pub enum SnapshotSyncError {
     DeletionRegistry(#[from] DeletionRegistryError),
     #[error(transparent)]
     ConflictReview(#[from] super::ConflictReviewError),
+    #[error(transparent)]
+    SharedLibrary(#[from] SharedLibraryRepositoryError),
+}
+
+enum LiveRetentionPolicy {
+    Unchanged,
+    Disabled,
+    Limit(u32),
 }
 
 impl From<ManifestRepositoryError> for SnapshotSyncError {
@@ -1161,5 +1263,198 @@ mod tests {
             game.maximal_heads().unwrap(),
             BTreeSet::from(["b".into(), "c".into()])
         );
+    }
+
+    #[tokio::test]
+    async fn interrupted_retention_pending_tombstone_resumes_to_final() {
+        let operator = crate::cloud_sync::v2::test_support::seeded_memory_operator().await;
+        let root = temp_dir::TempDir::new().unwrap();
+        let archive_root = root.path().join("deck");
+        let game_root = archive_root.join("game");
+        std::fs::create_dir_all(&game_root).unwrap();
+
+        let mut game = GameManifest::new("game");
+        for (id, parent) in [("old", None), ("head", Some("old"))] {
+            let local_file = archive_path(&game_root, id, ArchiveFormat::Zip, None);
+            std::fs::write(&local_file, id.as_bytes()).unwrap();
+            let mut node = SnapshotNode::live(
+                id,
+                parent.map(str::to_string),
+                ArchiveIntegrity::from_file(&local_file).unwrap(),
+                CreatedBy::Timer,
+            );
+            let SnapshotState::Live(live) = &mut node.state else {
+                unreachable!()
+            };
+            live.cloud_archive_verified = true;
+            game.upsert_live(node).unwrap();
+            game.report_local_archive("deck".into(), id.into(), true);
+            operator
+                .write(
+                    &cloud_archive_path("game", id, ArchiveFormat::Zip, None).unwrap(),
+                    id.as_bytes().to_vec(),
+                )
+                .await
+                .unwrap();
+        }
+        game.set_head("deck".into(), "head".into());
+        // Simulate an interrupted retention deletion: PendingTombstone is durable
+        // on the remote manifest, while local and cloud archives still exist.
+        game.begin_deletion("old", "deck", DeletionKind::Retention)
+            .unwrap();
+        let mut manifest = CloudManifest::default();
+        manifest.games.insert("game".into(), game);
+        write_manifest(&operator, &manifest).await;
+
+        let coordinator = SnapshotSyncCoordinator::new(
+            operator.clone(),
+            archive_root,
+            "deck".into(),
+            root.path().join("progress.json"),
+            2,
+        );
+        let outcome = coordinator.enforce_retention("game", 1).await.unwrap();
+        assert_eq!(outcome.deleted, 1);
+        assert_eq!(outcome.tombstones, BTreeSet::from(["old".into()]));
+        let stored = coordinator.repository().load().await.unwrap();
+        assert!(matches!(
+            stored.games["game"].snapshots["old"].state,
+            SnapshotState::FinalTombstone {
+                kind: DeletionKind::Retention
+            }
+        ));
+        assert!(!archive_path(&game_root, "old", ArchiveFormat::Zip, None).exists());
+        assert!(
+            !operator
+                .exists(&cloud_archive_path("game", "old", ArchiveFormat::Zip, None).unwrap())
+                .await
+                .unwrap()
+        );
+    }
+
+    #[tokio::test]
+    async fn enforce_shared_retention_stops_when_remote_policy_is_disabled_or_raised() {
+        let operator = crate::cloud_sync::v2::test_support::seeded_memory_operator().await;
+        let root = temp_dir::TempDir::new().unwrap();
+        let archive_root = root.path().join("deck");
+        let game_root = archive_root.join("game");
+        std::fs::create_dir_all(&game_root).unwrap();
+
+        let mut game = GameManifest::new("game");
+        for (id, parent) in [
+            ("s1", None),
+            ("s2", Some("s1")),
+            ("s3", Some("s2")),
+            ("head", Some("s3")),
+        ] {
+            let local_file = archive_path(&game_root, id, ArchiveFormat::Zip, None);
+            std::fs::write(&local_file, id.as_bytes()).unwrap();
+            let mut node = SnapshotNode::live(
+                id,
+                parent.map(str::to_string),
+                ArchiveIntegrity::from_file(&local_file).unwrap(),
+                CreatedBy::Timer,
+            );
+            let SnapshotState::Live(live) = &mut node.state else {
+                unreachable!()
+            };
+            live.cloud_archive_verified = true;
+            game.upsert_live(node).unwrap();
+            game.report_local_archive("deck".into(), id.into(), true);
+            operator
+                .write(
+                    &cloud_archive_path("game", id, ArchiveFormat::Zip, None).unwrap(),
+                    id.as_bytes().to_vec(),
+                )
+                .await
+                .unwrap();
+        }
+        game.set_head("deck".into(), "head".into());
+        let mut manifest = CloudManifest::default();
+        manifest.games.insert("game".into(), game);
+        write_manifest(&operator, &manifest).await;
+
+        let shared_with_limit = |limit: Option<u32>| crate::config::SharedLibrary {
+            schema_version: crate::config::V2_CONFIG_SCHEMA_VERSION,
+            games: vec![crate::config::SharedGame {
+                name: "Game".into(),
+                storage_key: "game".into(),
+                save_units: Vec::new(),
+                next_save_unit_id: 0,
+                ludusavi_meta: None,
+                snapshot_retention: limit.map(|automatic_snapshots_per_branch| {
+                    crate::config::SharedSnapshotRetentionPolicy {
+                        automatic_snapshots_per_branch,
+                    }
+                }),
+            }],
+        };
+
+        let coordinator = SnapshotSyncCoordinator::new(
+            operator.clone(),
+            archive_root,
+            "deck".into(),
+            root.path().join("progress.json"),
+            2,
+        );
+
+        // Case 1: Round cached limit=1, then another device disables retention
+        // remotely before the candidate batch commits any new Tombstone.
+        operator
+            .write(
+                super::super::SHARED_LIBRARY_PATH,
+                serde_json::to_vec_pretty(&shared_with_limit(Some(1))).unwrap(),
+            )
+            .await
+            .unwrap();
+        let outcome = super::super::with_read_round(async {
+            let _cached = SharedLibraryRepository::new(operator.clone(), 2)
+                .load()
+                .await
+                .unwrap();
+            operator
+                .write(
+                    super::super::SHARED_LIBRARY_PATH,
+                    serde_json::to_vec_pretty(&shared_with_limit(None)).unwrap(),
+                )
+                .await
+                .unwrap();
+            coordinator.enforce_shared_retention("game").await.unwrap()
+        })
+        .await;
+        assert_eq!(outcome.deleted, 0);
+        let stored = coordinator.repository().load_fresh().await.unwrap();
+        assert!(stored.games["game"].snapshots["s1"].state.is_live());
+        assert!(stored.games["game"].snapshots["s2"].state.is_live());
+
+        // Case 2: Round cached limit=1 (would delete s1 and s2), while another
+        // device raised the limit to 2 (only s1 should be deleted).
+        operator
+            .write(
+                super::super::SHARED_LIBRARY_PATH,
+                serde_json::to_vec_pretty(&shared_with_limit(Some(1))).unwrap(),
+            )
+            .await
+            .unwrap();
+        let outcome = super::super::with_read_round(async {
+            let _cached = SharedLibraryRepository::new(operator.clone(), 2)
+                .load()
+                .await
+                .unwrap();
+            operator
+                .write(
+                    super::super::SHARED_LIBRARY_PATH,
+                    serde_json::to_vec_pretty(&shared_with_limit(Some(2))).unwrap(),
+                )
+                .await
+                .unwrap();
+            coordinator.enforce_shared_retention("game").await.unwrap()
+        })
+        .await;
+        assert_eq!(outcome.deleted, 1);
+        let stored = coordinator.repository().load_fresh().await.unwrap();
+        assert!(stored.games["game"].is_final_tombstone("s1"));
+        assert!(stored.games["game"].snapshots["s2"].state.is_live());
+        assert!(stored.games["game"].snapshots["s3"].state.is_live());
     }
 }

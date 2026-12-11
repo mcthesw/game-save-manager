@@ -168,14 +168,14 @@ async fn reconcile_one_game(
             },
         )
         .await?;
-    if let Some(limit) = target.retention_limit {
-        let retention = runtime
-            .coordinator
-            .enforce_retention(&game_id, limit)
-            .await?;
-        if let Some(game) = game {
-            game.forget_v2_tombstones(&retention.tombstones)?;
-        }
+    let retention = runtime
+        .coordinator
+        .enforce_shared_retention(&game_id)
+        .await?;
+    if !retention.tombstones.is_empty()
+        && let Some(game) = game
+    {
+        game.forget_v2_tombstones(&retention.tombstones)?;
     }
     Ok(outcome)
 }
