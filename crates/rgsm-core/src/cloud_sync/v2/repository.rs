@@ -97,6 +97,10 @@ impl<T: ManifestTransport> CloudManifestRepository<T> {
         Self::decode(self.read_complete().await?)
     }
 
+    pub(crate) fn max_attempts(&self) -> usize {
+        self.max_attempts
+    }
+
     async fn read_complete(&self) -> Result<Option<Vec<u8>>, opendal::Error> {
         read_complete_json(|| self.transport.read(), self.max_attempts).await
     }
