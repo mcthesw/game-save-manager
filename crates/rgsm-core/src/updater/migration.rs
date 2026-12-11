@@ -489,40 +489,57 @@ fn migrate_storage_keys(mut config: Config, backup_path: &Path) -> Result<Config
         .filter(|g| !g.storage_key.is_empty())
         .map(|g| g.storage_key.clone())
         .collect();
+    let existing_disk_entries: std::collections::HashSet<String> = fs::read_dir(backup_path)
+        .ok()
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| entry.ok())
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .collect();
 
+    // Pass 1: keep every legacy display name that is already a safe single
+    // directory name, regardless of whether the backup drive is mounted right
+    // now. Assigning these first also prevents an unsafe name (e.g. `Quest.`)
+    // from claiming or displacing a sibling game's directory (`Quest`).
     for game in &mut config.games {
         if !game.storage_key.is_empty() {
             continue;
         }
-
-        // Prefer the existing directory name (which equals game.name for legacy data).
-        // If a directory exists under that name, adopt it as-is to avoid renames,
-        // but only when the name is safe as a single directory name.
-        let legacy_dir = backup_path.join(&game.name);
-        let candidate = if crate::backup::storage_key::is_safe_directory_name(&game.name)
-            && legacy_dir.exists()
+        if crate::backup::storage_key::is_safe_directory_name(&game.name)
+            && !assigned.iter().any(|k| k.eq_ignore_ascii_case(&game.name))
         {
-            game.name.clone()
-        } else {
-            crate::backup::storage_key::generate_storage_key(&game.name)
-        };
+            info!(
+                target: "rgsm::updater",
+                "Assigned storage_key '{}' to game '{}'",
+                game.name, game.name
+            );
+            game.storage_key = game.name.clone();
+            assigned.insert(game.name.clone());
+        }
+    }
 
-        let key = if assigned.iter().any(|k| k.eq_ignore_ascii_case(&candidate)) {
-            generate_unique_storage_key(&game.name, &assigned)
-        } else {
-            candidate
-        };
-
+    // Pass 2: assign collision-free keys for unsafe legacy names and any
+    // case-colliding duplicates, reserving both assigned keys and existing
+    // directories on disk so nothing silently inherits or clobbers another
+    // folder's history.
+    let mut reserved = assigned.clone();
+    reserved.extend(existing_disk_entries);
+    for game in &mut config.games {
+        if !game.storage_key.is_empty() {
+            continue;
+        }
+        let key = generate_unique_storage_key(&game.name, &reserved);
         info!(
             target: "rgsm::updater",
             "Assigned storage_key '{}' to game '{}'",
             key, game.name
         );
         if key != game.name {
-            move_legacy_backup_directory(backup_path, &game.name, &key)?;
+            move_legacy_backup_directory(backup_path, &game.name, &key, &assigned)?;
         }
         game.storage_key = key.clone();
-        assigned.insert(key);
+        assigned.insert(key.clone());
+        reserved.insert(key);
     }
 
     config.quick_action.quick_action_game_id =
@@ -540,14 +557,37 @@ fn move_legacy_backup_directory(
     backup_path: &Path,
     legacy_name: &str,
     key: &str,
+    assigned: &std::collections::HashSet<String>,
 ) -> std::io::Result<()> {
     let legacy_dir = backup_path.join(legacy_name);
     let target = backup_path.join(key);
     let stays_inside = Path::new(legacy_name)
         .components()
         .all(|component| matches!(component, std::path::Component::Normal(_)));
-    if !stays_inside || !legacy_dir.is_dir() || target.exists() {
+    if !stays_inside || !legacy_dir.is_dir() {
         return Ok(());
+    }
+    if directory_matches_assigned(backup_path, &legacy_dir, assigned) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::AlreadyExists,
+            format!(
+                "Legacy backup directory '{}' refers to the same directory as an already assigned game",
+                legacy_dir.display()
+            ),
+        ));
+    }
+    if directory_belongs_to_different_game(&legacy_dir, legacy_name) {
+        return Ok(());
+    }
+    if target.exists() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::AlreadyExists,
+            format!(
+                "Cannot move legacy backup directory '{}' to '{}': target already exists",
+                legacy_dir.display(),
+                target.display()
+            ),
+        ));
     }
     fs::rename(&legacy_dir, &target)?;
     info!(
@@ -557,6 +597,54 @@ fn move_legacy_backup_directory(
         target.display()
     );
     Ok(())
+}
+
+/// On Windows, trailing dots/spaces in a legacy name (e.g. `Quest.`) are
+/// stripped by Win32 path APIs and can resolve to a distinct existing folder
+/// (`Quest`). Never hijack that folder if its `Backups.json` names a different
+/// game.
+fn directory_belongs_to_different_game(legacy_dir: &Path, legacy_name: &str) -> bool {
+    let expected_leaf = Path::new(legacy_name).file_name();
+    let actual_leaf = fs::canonicalize(legacy_dir)
+        .ok()
+        .and_then(|path| path.file_name().map(std::ffi::OsStr::to_os_string));
+    if expected_leaf == actual_leaf.as_deref() {
+        return false;
+    }
+    let catalog_path = legacy_dir.join("Backups.json");
+    let Ok(bytes) = fs::read(&catalog_path) else {
+        return false;
+    };
+    let Ok(raw) = serde_json::from_slice::<Value>(&bytes) else {
+        return false;
+    };
+    raw.get("name")
+        .and_then(Value::as_str)
+        .is_some_and(|owner_name| owner_name != legacy_name)
+}
+
+fn directory_matches_assigned(
+    backup_path: &Path,
+    legacy_dir: &Path,
+    assigned: &std::collections::HashSet<String>,
+) -> bool {
+    assigned.iter().any(|owner| {
+        let owner_dir = backup_path.join(owner);
+        if !owner_dir.exists() {
+            return false;
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            if let (Ok(left), Ok(right)) = (fs::metadata(legacy_dir), fs::metadata(&owner_dir)) {
+                return left.dev() == right.dev() && left.ino() == right.ino();
+            }
+        }
+        matches!(
+            (fs::canonicalize(legacy_dir), fs::canonicalize(&owner_dir)),
+            (Ok(left), Ok(right)) if left == right
+        )
+    })
 }
 #[cfg(test)]
 mod tests {
@@ -1218,19 +1306,8 @@ mod tests {
     fn migrate_storage_keys_preserves_quick_action_before_generated_keys_shadow_names() {
         let temp_dir = temp_dir::TempDir::new().unwrap();
         let mut config = Config::default();
-        for name in ["A__B", "A_B"] {
-            config.games.push(crate::backup::Game {
-                name: name.to_string(),
-                storage_key: String::new(),
-                save_paths: vec![],
-                game_paths: Default::default(),
-                next_save_unit_id: 0,
-                cloud_sync_enabled: false,
-                auto_backup: None,
-                auto_backup_limit: None,
-                ludusavi_meta: None,
-                device_bindings: Default::default(),
-            });
+        for name in ["a_b", "A_B"] {
+            config.games.push(legacy_game(name));
         }
         config.quick_action = serde_json::from_value(serde_json::json!({
             "quick_action_game": config.games[1],
@@ -1239,7 +1316,7 @@ mod tests {
 
         let migrated = migrate_storage_keys(config, temp_dir.path()).unwrap();
 
-        assert_eq!(migrated.games[0].storage_key, "A_B");
+        assert_eq!(migrated.games[0].storage_key, "a_b");
         assert_eq!(migrated.games[1].storage_key, "A_B_2");
         assert_eq!(
             migrated.quick_action.quick_action_game_id.as_deref(),
@@ -1253,6 +1330,95 @@ mod tests {
                 .name,
             "A_B"
         );
+    }
+
+    #[test]
+    fn migrate_storage_keys_preserves_safe_names_when_backup_drive_is_offline() {
+        let temp_dir = temp_dir::TempDir::new().unwrap();
+        let offline_root = temp_dir.path().join("disconnected-drive");
+        let mut config = Config::default();
+        config.games.push(legacy_game("A__B"));
+        config.games.push(legacy_game("A_B"));
+
+        let migrated = migrate_storage_keys(config, &offline_root).unwrap();
+
+        assert_eq!(migrated.games[0].storage_key, "A__B");
+        assert_eq!(migrated.games[1].storage_key, "A_B");
+    }
+
+    #[test]
+    fn migrate_storage_keys_reserves_safe_names_before_renaming_unsafe_collisions() {
+        let temp_dir = temp_dir::TempDir::new().unwrap();
+        let backup_path = temp_dir.path().join("backups");
+        fs::create_dir_all(backup_path.join("a").join("b")).unwrap();
+        fs::write(
+            backup_path.join("a").join("b").join("Backups.json"),
+            r#"{"name":"a/b","backups":[]}"#,
+        )
+        .unwrap();
+        fs::create_dir_all(backup_path.join("a_b")).unwrap();
+        fs::write(
+            backup_path.join("a_b").join("Backups.json"),
+            r#"{"name":"a_b","backups":[]}"#,
+        )
+        .unwrap();
+
+        let mut config = Config::default();
+        config.games.push(legacy_game("a/b"));
+        config.games.push(legacy_game("a_b"));
+
+        let migrated = migrate_storage_keys(config, &backup_path).unwrap();
+
+        assert_eq!(migrated.games[0].storage_key, "a_b_2");
+        assert_eq!(migrated.games[1].storage_key, "a_b");
+        assert_eq!(
+            fs::read_to_string(backup_path.join("a_b").join("Backups.json")).unwrap(),
+            r#"{"name":"a_b","backups":[]}"#
+        );
+        assert_eq!(
+            fs::read_to_string(backup_path.join("a_b_2").join("Backups.json")).unwrap(),
+            r#"{"name":"a/b","backups":[]}"#
+        );
+    }
+
+    #[test]
+    fn migrate_storage_keys_avoids_existing_unregistered_disk_directory() {
+        let temp_dir = temp_dir::TempDir::new().unwrap();
+        let backup_path = temp_dir.path().join("backups");
+        fs::create_dir_all(backup_path.join("Quest")).unwrap();
+        fs::write(
+            backup_path.join("Quest").join("Backups.json"),
+            r#"{"name":"Unrelated","backups":[]}"#,
+        )
+        .unwrap();
+
+        let mut config = Config::default();
+        config.games.push(legacy_game("Quest."));
+
+        let migrated = migrate_storage_keys(config, &backup_path).unwrap();
+
+        assert_eq!(migrated.games[0].storage_key, "Quest_2");
+        assert!(
+            backup_path.join("Quest").join("Backups.json").is_file(),
+            "unrelated pre-existing directory must remain untouched"
+        );
+    }
+
+    #[test]
+    fn move_legacy_backup_directory_fails_when_target_already_exists() {
+        let temp_dir = temp_dir::TempDir::new().unwrap();
+        let backup_path = temp_dir.path().join("backups");
+        fs::create_dir_all(backup_path.join("a").join("b")).unwrap();
+        fs::create_dir_all(backup_path.join("a_b")).unwrap();
+
+        let error = move_legacy_backup_directory(
+            &backup_path,
+            "a/b",
+            "a_b",
+            &std::collections::HashSet::new(),
+        )
+        .expect_err("existing target directory must not be silently treated as success");
+        assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
     }
 
     #[test]
