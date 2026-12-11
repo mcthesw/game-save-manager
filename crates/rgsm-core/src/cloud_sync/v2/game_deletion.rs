@@ -26,6 +26,7 @@ pub struct SharedGameDeletion {
     local_archive_root: PathBuf,
     current_device_id: DeviceId,
     max_attempts: usize,
+    protected_local_games: Vec<String>,
 }
 
 impl SharedGameDeletion {
@@ -40,7 +41,13 @@ impl SharedGameDeletion {
             local_archive_root,
             current_device_id,
             max_attempts: max_attempts.max(1),
+            protected_local_games: Vec::new(),
         }
+    }
+
+    pub(crate) fn with_protected_local_games(mut self, game_ids: Vec<String>) -> Self {
+        self.protected_local_games = game_ids;
+        self
     }
 
     /// Permanently remove one shared Game after its global marker is durable.
@@ -75,7 +82,13 @@ impl SharedGameDeletion {
             .map_or(0, |game| game.snapshots.len());
         let archive_prefix = cloud_game_archive_prefix(game_id)?;
         let removed_cloud_objects = self.list_cloud_objects(&archive_prefix).await?.len();
-        remove_local_game_directory(&self.local_archive_root, game_id).await?;
+        if !directory_owned_by_another_game(
+            &self.local_archive_root,
+            game_id,
+            &self.protected_local_games,
+        ) {
+            remove_local_game_directory(&self.local_archive_root, game_id).await?;
+        }
         self.remove_cloud_archives(&archive_prefix).await?;
 
         let shared = SharedLibraryRepository::new(self.operator.clone(), self.max_attempts);
@@ -201,12 +214,58 @@ impl SharedGameDeletion {
                 archive_prefix.to_string(),
             ));
         }
-        if self.local_archive_root.join(game_id).exists() {
+        if self.local_archive_root.join(game_id).exists()
+            && !directory_owned_by_another_game(
+                &self.local_archive_root,
+                game_id,
+                &self.protected_local_games,
+            )
+        {
             return Err(SharedGameDeletionError::LocalArchivesRemain(
                 game_id.to_string(),
             ));
         }
         Ok(())
+    }
+}
+
+pub(crate) fn directory_owned_by_another_game(
+    local_archive_root: &Path,
+    deleted_game_id: &str,
+    protected_game_ids: &[String],
+) -> bool {
+    if validate_game_id(deleted_game_id).is_err() {
+        return false;
+    }
+    let deleted_path = local_archive_root.join(deleted_game_id);
+    if !deleted_path.exists() {
+        return false;
+    }
+    protected_game_ids.iter().any(|owner_id| {
+        if validate_game_id(owner_id).is_err() {
+            return false;
+        }
+        let owner_path = local_archive_root.join(owner_id);
+        same_existing_directory(&deleted_path, &owner_path)
+    })
+}
+
+fn same_existing_directory(a: &Path, b: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if let (Ok(meta_a), Ok(meta_b)) = (std::fs::metadata(a), std::fs::metadata(b)) {
+            return meta_a.dev() == meta_b.dev() && meta_a.ino() == meta_b.ino();
+        }
+    }
+    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+        (Ok(canon_a), Ok(canon_b)) => canon_a == canon_b,
+        _ => {
+            cfg!(windows)
+                && a.file_name()
+                    .zip(b.file_name())
+                    .is_some_and(|(left, right)| left.eq_ignore_ascii_case(right))
+        }
     }
 }
 

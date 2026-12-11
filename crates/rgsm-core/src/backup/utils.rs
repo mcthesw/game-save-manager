@@ -25,6 +25,14 @@ pub fn create_game_backup(
     game: &GameDraft,
     config: &mut crate::config::Config,
 ) -> Result<Game, BackupError> {
+    create_game_backup_with_reserved_keys(game, config, &[])
+}
+
+pub(crate) fn create_game_backup_with_reserved_keys(
+    game: &GameDraft,
+    config: &mut crate::config::Config,
+    reserved_keys: &[String],
+) -> Result<Game, BackupError> {
     if config
         .games
         .iter()
@@ -41,6 +49,7 @@ pub fn create_game_backup(
         .iter()
         .filter(|g| !g.storage_key.is_empty())
         .map(|g| g.storage_key.clone())
+        .chain(reserved_keys.iter().filter(|k| !k.is_empty()).cloned())
         .collect();
     let storage_key = generate_unique_storage_key(&game.name, &existing_keys);
     create_backup_folder(

@@ -51,6 +51,7 @@ impl ConfigurationOwners {
             .with_local_games(&self.local_state.pending_definitions())
             .games;
         self.local_state.pending_game_metadata.clear();
+        self.local_state.known_deleted_game_ids.clear();
         self.accept_library(library, profiles);
     }
 

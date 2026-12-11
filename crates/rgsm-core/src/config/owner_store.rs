@@ -113,6 +113,7 @@ impl OwnerStore {
             owners.local_state.cloud_namespace_generation =
                 existing.local_state.cloud_namespace_generation;
             owners.local_state.cloud_library_id = existing.local_state.cloud_library_id;
+            owners.local_state.known_deleted_game_ids = existing.local_state.known_deleted_game_ids;
             if let Some(existing_profile) = existing.device_profiles.get(&current_device_id)
                 && let Some(current_profile) = owners.device_profiles.get_mut(&current_device_id)
             {
@@ -321,10 +322,30 @@ impl OwnerStore {
             .local_games
             .retain(|game| game.storage_key != game_id);
         changed |= owners.local_state.local_games.len() != previous_local_count;
+        changed |= owners
+            .local_state
+            .known_deleted_game_ids
+            .insert(game_id.to_string());
         for profile in owners.device_profiles.values_mut() {
             changed |= profile.remove_game_state(game_id, game_name);
         }
         if changed {
+            self.write(&owners)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn record_known_deleted_games(
+        &self,
+        game_ids: impl IntoIterator<Item = String>,
+    ) -> Result<(), OwnerStoreError> {
+        let mut owners = self.load()?;
+        if owners.local_state.cloud_namespace_generation != CloudNamespaceGeneration::V2 {
+            return Ok(());
+        }
+        let before = owners.local_state.known_deleted_game_ids.len();
+        owners.local_state.known_deleted_game_ids.extend(game_ids);
+        if owners.local_state.known_deleted_game_ids.len() != before {
             self.write(&owners)?;
         }
         Ok(())
