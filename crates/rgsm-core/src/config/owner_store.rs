@@ -374,14 +374,13 @@ impl OwnerStore {
             remove_pending_marker(&active)?;
             remove_dir_if_exists(&rollback)?;
         } else {
-            fs::create_dir_all(&active)?;
-            write_pending_marker(&active)?;
-            if let Err(error) = replace_store_files(&active, &staging) {
-                let _ = remove_dir_if_exists(&active);
+            // Publish the fully written same-volume staging directory atomically
+            // so startup can never observe a half-created active directory
+            // without a pending marker.
+            if let Err(error) = rename_dir(&staging, &active) {
                 let _ = remove_dir_if_exists(&staging);
-                return Err(error);
+                return Err(error.into());
             }
-            remove_pending_marker(&active)?;
         }
         remove_dir_if_exists(&staging)?;
         Ok(())
@@ -400,7 +399,9 @@ impl OwnerStore {
                 remove_dir_if_exists(&active)?;
             }
         } else if !active.exists() && rollback.exists() {
-            copy_directory(&rollback, &active)?;
+            remove_dir_if_exists(&staging)?;
+            copy_directory(&rollback, &staging)?;
+            rename_dir(&staging, &active)?;
             remove_dir_if_exists(&rollback)?;
         }
         if active.exists() {
@@ -475,8 +476,46 @@ fn replace_store_files(active: &Path, staging: &Path) -> Result<(), OwnerStoreEr
     Ok(())
 }
 
+/// Restore every owner file from `rollback` without mutating or removing files
+/// in `rollback`, so an interruption partway through recovery stays safely
+/// retryable on the next startup.
 fn restore_store_tree(active: &Path, rollback: &Path) -> Result<(), OwnerStoreError> {
-    replace_store_files(active, rollback)
+    copy_replace_file(
+        &rollback.join(SHARED_LIBRARY_FILE_NAME),
+        &active.join(SHARED_LIBRARY_FILE_NAME),
+    )?;
+    copy_replace_file(
+        &rollback.join(LOCAL_STATE_FILE_NAME),
+        &active.join(LOCAL_STATE_FILE_NAME),
+    )?;
+    let active_profiles = active.join(DEVICE_PROFILES_DIRECTORY_NAME);
+    let rollback_profiles = rollback.join(DEVICE_PROFILES_DIRECTORY_NAME);
+    fs::create_dir_all(&active_profiles)?;
+    let mut keep = std::collections::HashSet::new();
+    for entry in fs::read_dir(&rollback_profiles)? {
+        let name = entry?.file_name();
+        keep.insert(name.clone());
+        copy_replace_file(&rollback_profiles.join(&name), &active_profiles.join(&name))?;
+    }
+    for entry in fs::read_dir(&active_profiles)? {
+        let entry = entry?;
+        if !keep.contains(&entry.file_name()) {
+            remove_path_if_exists(&entry.path())?;
+        }
+    }
+    Ok(())
+}
+
+fn copy_replace_file(source: &Path, target: &Path) -> Result<(), std::io::Error> {
+    let bytes = fs::read(source)?;
+    crate::atomic_file::write_bytes_atomically(target, &bytes)
+}
+
+fn rename_dir(source: &Path, target: &Path) -> Result<(), std::io::Error> {
+    match fs::rename(source, target) {
+        Ok(()) => Ok(()),
+        Err(error) => retry_io(|| fs::rename(source, target), error),
+    }
 }
 
 fn pending_marker_path(active: &Path) -> PathBuf {
@@ -1088,6 +1127,54 @@ mod tests {
             Err(OwnerStoreError::DuplicateDeviceProfile(device_id))
                 if device_id == *get_current_device_id()
         ));
+    }
+
+    #[test]
+    fn first_activation_publishes_complete_store_atomically() {
+        let (_root, store) = store();
+        let input = config(get_current_device_id(), "initial-root");
+
+        store.initialize_from_legacy(&input).unwrap();
+
+        assert!(store.active_path().is_dir());
+        assert!(!store.staging_path().exists());
+        assert!(!pending_marker_exists(&store.active_path()));
+        assert_eq!(store.load_effective().unwrap().backup_path, "initial-root");
+    }
+
+    #[test]
+    fn rollback_recovery_preserves_rollback_tree_across_interrupted_retries() {
+        let (_root, store) = store();
+        let initial = config(get_current_device_id(), "good-backup-root");
+        store.initialize_from_legacy(&initial).unwrap();
+
+        // Simulate a failed mid-commit update: rollback holds the last good
+        // state, active has corrupt/partial files and a pending marker.
+        copy_directory(&store.active_path(), &store.rollback_path()).unwrap();
+        fs::write(store.active_path().join(LOCAL_STATE_FILE_NAME), b"{broken").unwrap();
+        write_pending_marker(&store.active_path()).unwrap();
+
+        // First recovery attempt (imagine crashing right after restore_store_tree
+        // before removing the pending marker): rollback files must remain intact.
+        restore_store_tree(&store.active_path(), &store.rollback_path()).unwrap();
+        assert!(
+            store
+                .rollback_path()
+                .join(SHARED_LIBRARY_FILE_NAME)
+                .is_file()
+        );
+        assert!(store.rollback_path().join(LOCAL_STATE_FILE_NAME).is_file());
+
+        // Corrupt active again and retry full startup recovery via load().
+        fs::write(
+            store.active_path().join(SHARED_LIBRARY_FILE_NAME),
+            b"{broken",
+        )
+        .unwrap();
+        let recovered = store.load_effective().unwrap();
+        assert_eq!(recovered.backup_path, "good-backup-root");
+        assert!(!pending_marker_exists(&store.active_path()));
+        assert!(!store.rollback_path().exists());
     }
 
     fn copy_directory(source: &Path, target: &Path) -> Result<(), std::io::Error> {
