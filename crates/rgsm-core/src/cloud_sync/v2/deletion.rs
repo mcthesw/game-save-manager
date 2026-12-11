@@ -324,11 +324,7 @@ impl GlobalSnapshotDeletion {
         for _ in 0..repository.max_attempts() {
             repository
                 .mutate(|manifest| {
-                    let game = manifest.game_mut(request.game_id);
-                    if request.kind == DeletionKind::Retention {
-                        game.ensure_retention_deletable(request.snapshot_id)?;
-                    }
-                    game.begin_deletion(
+                    manifest.game_mut(request.game_id).begin_deletion(
                         request.snapshot_id,
                         request.acting_device,
                         request.kind.clone(),
