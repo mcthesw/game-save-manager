@@ -317,20 +317,51 @@ impl GlobalSnapshotDeletion {
             return Ok(());
         }
 
-        repository
-            .mutate(|manifest| {
-                let game = manifest.game_mut(request.game_id);
-                if request.kind == DeletionKind::Retention {
-                    game.ensure_retention_deletable(request.snapshot_id)?;
+        // Commit the Pending Tombstone and verify via a fresh uncached read
+        // before deleting any local or cloud archive bytes. If a concurrent
+        // writer clobbered the Manifest, retry up to `max_attempts`.
+        let mut durable = false;
+        for _ in 0..repository.max_attempts() {
+            repository
+                .mutate(|manifest| {
+                    let game = manifest.game_mut(request.game_id);
+                    if request.kind == DeletionKind::Retention {
+                        game.ensure_retention_deletable(request.snapshot_id)?;
+                    }
+                    game.begin_deletion(
+                        request.snapshot_id,
+                        request.acting_device,
+                        request.kind.clone(),
+                    )?;
+                    Ok(())
+                })
+                .await?;
+
+            let verified = repository.load_fresh().await?;
+            match verified
+                .games
+                .get(request.game_id)
+                .and_then(|game| game.snapshots.get(request.snapshot_id))
+                .map(|node| &node.state)
+            {
+                Some(SnapshotState::FinalTombstone { kind }) if kind == &request.kind => {
+                    return Ok(());
                 }
-                game.begin_deletion(
-                    request.snapshot_id,
-                    request.acting_device,
-                    request.kind.clone(),
-                )?;
-                Ok(())
-            })
-            .await?;
+                Some(SnapshotState::PendingTombstone(pending))
+                    if pending.kind == request.kind
+                        && pending.acting_device == request.acting_device =>
+                {
+                    durable = true;
+                    break;
+                }
+                _ => {}
+            }
+        }
+        if !durable {
+            return Err(GlobalSnapshotDeletionError::TombstoneNotDurable(
+                request.snapshot_id.to_string(),
+            ));
+        }
 
         backend.remove_local(request.local_archive_path).await?;
         repository
@@ -374,6 +405,8 @@ pub enum GlobalSnapshotDeletionError {
     Archive(#[from] ArchiveDeletionError),
     #[error("Cloud Archive is still provider-visible after deletion: {0}")]
     CloudArchiveStillPresent(String),
+    #[error("Pending Tombstone could not be verified durable before removing archive bytes: {0}")]
+    TombstoneNotDurable(String),
 }
 
 #[derive(Debug, Error)]
@@ -594,5 +627,108 @@ mod tests {
             .await
             .unwrap();
         assert!(repository.load().await.unwrap().games["game"].is_final_tombstone("snapshot"));
+    }
+
+    struct ClobberWritesTransport {
+        live_bytes: Vec<u8>,
+        current: std::sync::Mutex<Option<Vec<u8>>>,
+        clobber_remaining: std::sync::atomic::AtomicUsize,
+    }
+
+    #[async_trait]
+    impl ManifestTransport for ClobberWritesTransport {
+        async fn read(&self) -> Result<Option<Vec<u8>>, opendal::Error> {
+            Ok(self.current.lock().unwrap().clone())
+        }
+
+        async fn write(&self, bytes: &[u8]) -> Result<(), opendal::Error> {
+            let mut guard = self.current.lock().unwrap();
+            let remaining = self.clobber_remaining.load(Ordering::SeqCst);
+            if remaining > 0 {
+                self.clobber_remaining.fetch_sub(1, Ordering::SeqCst);
+                *guard = Some(self.live_bytes.clone());
+            } else {
+                *guard = Some(bytes.to_vec());
+            }
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn clobbered_pending_tombstone_retries_and_preserves_archives_when_not_durable() {
+        let seeded = repository().await;
+        let live_bytes = serde_json::to_vec_pretty(&seeded.load().await.unwrap()).unwrap();
+
+        let root = temp_dir::TempDir::new().unwrap();
+        let local = root.path().join("archive.7z");
+        tokio::fs::write(&local, b"precious").await.unwrap();
+        let operator = crate::cloud_sync::v2::test_support::seeded_memory_operator().await;
+        operator
+            .write("archive.7z", b"precious".to_vec())
+            .await
+            .unwrap();
+        let backend = OpenDalArchiveDeletionBackend::new(operator.clone());
+
+        // Persistent concurrent clobbering across all attempts must abort before
+        // deleting either the local or cloud archive.
+        let persistent = CloudManifestRepository::with_transport(
+            ClobberWritesTransport {
+                live_bytes: live_bytes.clone(),
+                current: std::sync::Mutex::new(Some(live_bytes.clone())),
+                clobber_remaining: std::sync::atomic::AtomicUsize::new(10),
+            },
+            2,
+        );
+        let error = GlobalSnapshotDeletion::execute(
+            &persistent,
+            &backend,
+            SnapshotDeletionRequest {
+                game_id: "game",
+                snapshot_id: "snapshot",
+                acting_device: "pc",
+                kind: DeletionKind::User,
+                local_archive_path: &local,
+                cloud_archive_path: "archive.7z",
+            },
+        )
+        .await
+        .expect_err("unverified tombstone must not proceed to file deletion");
+        assert!(matches!(
+            error,
+            GlobalSnapshotDeletionError::TombstoneNotDurable(id) if id == "snapshot"
+        ));
+        assert!(local.exists(), "local archive must remain untouched");
+        assert!(
+            operator.exists("archive.7z").await.unwrap(),
+            "cloud archive must remain untouched"
+        );
+
+        // A single concurrent clobber should retry, confirm durability on the
+        // second write, and complete physical deletion cleanly.
+        let transient = CloudManifestRepository::with_transport(
+            ClobberWritesTransport {
+                live_bytes: live_bytes.clone(),
+                current: std::sync::Mutex::new(Some(live_bytes)),
+                clobber_remaining: std::sync::atomic::AtomicUsize::new(1),
+            },
+            2,
+        );
+        GlobalSnapshotDeletion::execute(
+            &transient,
+            &backend,
+            SnapshotDeletionRequest {
+                game_id: "game",
+                snapshot_id: "snapshot",
+                acting_device: "pc",
+                kind: DeletionKind::User,
+                local_archive_path: &local,
+                cloud_archive_path: "archive.7z",
+            },
+        )
+        .await
+        .expect("single clobber should recover on retry");
+        assert!(transient.load().await.unwrap().games["game"].is_final_tombstone("snapshot"));
+        assert!(!local.exists());
+        assert!(!operator.exists("archive.7z").await.unwrap());
     }
 }
