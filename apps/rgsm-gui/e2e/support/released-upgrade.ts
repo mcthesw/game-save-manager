@@ -45,9 +45,10 @@ export async function seedReleasedUpgrade(runRoot: string, version: '1.7.0' | '1
   config.devices = { [DEVICE_A_ID]: { id: DEVICE_A_ID, name: 'Upgrade device' } };
   config.quick_action.enable_sound = false;
   config.quick_action.enable_notification = false;
-  // These games have no backup directories yet. The first generated key shadows
-  // the second game's old name, but must not capture its quick-action selection.
-  const collidingGames = ['A__B', 'A_B'].map((name) => ({
+  // These games have no backup directories yet. The first key collides
+  // case-insensitively with the second game's old name, which must still keep
+  // its own quick-action selection after receiving a disambiguated key.
+  const collidingGames = ['a_b', 'A_B'].map((name) => ({
     ...structuredClone(config.games[0]),
     name,
     save_paths: [],
