@@ -180,8 +180,9 @@ async fn reconcile_one_game(
     Ok(outcome)
 }
 /// A failing Game must not stop unrelated Games from publishing, uploading or
-/// enforcing retention. Only cancellation ends the round early; every other
-/// failure is reported together with the Game it belongs to.
+/// enforcing retention. Cancellation and provider-wide rate limiting end the
+/// round immediately so later Games do not extend a temporary block; every
+/// other failure is reported together with the Game it belongs to.
 async fn reconcile_games<F, Fut>(
     games: impl IntoIterator<Item = (String, String)>,
     cancellation: &CancellationToken,
@@ -205,6 +206,11 @@ where
             Err(SnapshotSyncServiceError::Cancelled)
             | Err(SnapshotSyncServiceError::SnapshotSync(SnapshotSyncError::Cancelled)) => {
                 return Err(SnapshotSyncServiceError::Cancelled);
+            }
+            Err(error)
+                if super::cloud_failure_kind(&error) == super::CloudFailureKind::RateLimited =>
+            {
+                return Err(error);
             }
             Err(error) => failures.push(GameSyncFailure {
                 game: game_name,
@@ -467,6 +473,39 @@ mod tests {
 
         assert_eq!(visited, 1);
         assert!(matches!(result, Err(SnapshotSyncServiceError::Cancelled)));
+    }
+
+    #[tokio::test]
+    async fn rate_limited_game_stops_reconciling_later_games() {
+        let games = ["alpha", "beta", "gamma"].map(|id| (id.to_string(), id.to_uppercase()));
+        let mut visited = Vec::new();
+        let result = reconcile_games(games, &CancellationToken::new(), |game_id| {
+            visited.push(game_id);
+            async {
+                Err(SnapshotSyncServiceError::SnapshotSync(
+                    SnapshotSyncError::Manifest(
+                        crate::cloud_sync::v2::ManifestRepositoryError::Transport(
+                            opendal::Error::new(
+                                opendal::ErrorKind::RateLimited,
+                                "429 Too Many Requests",
+                            ),
+                        ),
+                    ),
+                ))
+            }
+        })
+        .await;
+
+        assert_eq!(visited, ["alpha"]);
+        let error = result.expect_err("rate limit must stop the round with an error");
+        assert_eq!(
+            super::super::cloud_failure_kind(&error),
+            super::super::CloudFailureKind::RateLimited
+        );
+        assert!(
+            !matches!(error, SnapshotSyncServiceError::Games(_)),
+            "rate limiting must propagate as a provider error instead of continuing per game"
+        );
     }
 
     #[test]
