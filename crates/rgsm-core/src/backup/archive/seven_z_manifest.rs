@@ -1,4 +1,4 @@
-use std::{fs::File, io::Read, path::Path};
+use std::{fs::File, path::Path};
 
 use sevenz_rust2::{ArchiveReader, Password};
 
@@ -25,10 +25,7 @@ pub(super) fn read_manifest(path: &Path) -> Result<ArchiveManifest, CompressErro
                     return Err(std::io::Error::other("duplicate archive manifest").into());
                 }
                 let mut value = Vec::new();
-                source.take(16 * 1024 * 1024 + 1).read_to_end(&mut value)?;
-                if value.len() > 16 * 1024 * 1024 {
-                    return Err(std::io::Error::other("archive manifest is too large").into());
-                }
+                source.read_to_end(&mut value)?;
                 bytes = Some(value);
                 name = entry.name().to_string();
             }
