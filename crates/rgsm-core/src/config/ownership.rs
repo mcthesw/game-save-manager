@@ -296,6 +296,8 @@ pub struct LocalState {
     pub game_order: Vec<String>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub pending_game_metadata: std::collections::BTreeMap<String, super::PendingGameMetadata>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub known_deleted_game_ids: BTreeSet<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, Type, utoipa::ToSchema)]
@@ -399,6 +401,7 @@ impl ConfigurationOwners {
                     .map(|game| game.storage_key.clone())
                     .collect(),
                 pending_game_metadata: Default::default(),
+                known_deleted_game_ids: BTreeSet::new(),
             },
         }
     }
@@ -499,6 +502,8 @@ impl ConfigurationOwners {
         incoming.local_state.cloud_namespace_generation =
             self.local_state.cloud_namespace_generation;
         incoming.local_state.cloud_library_id = self.local_state.cloud_library_id.clone();
+        incoming.local_state.known_deleted_game_ids =
+            self.local_state.known_deleted_game_ids.clone();
         self.local_state = incoming.local_state;
         self.device_profiles.retain(|device_id, _| {
             device_id == &current_device_id || incoming_device_ids.contains(device_id)

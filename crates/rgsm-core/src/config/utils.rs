@@ -340,6 +340,16 @@ pub(crate) fn remove_shared_game(game_id: &str, game_name: &str) -> Result<(), C
     Ok(())
 }
 
+pub(crate) fn record_known_deleted_games(
+    game_ids: impl IntoIterator<Item = String>,
+) -> Result<(), ConfigError> {
+    let _guard = CONFIG_STORE_LOCK
+        .lock()
+        .map_err(|_| ConfigError::StoreLockPoisoned)?;
+    OwnerStore::runtime().record_known_deleted_games(game_ids)?;
+    Ok(())
+}
+
 pub(super) fn get_config_unlocked() -> Result<Config, ConfigError> {
     let owner_store = OwnerStore::runtime();
     if owner_store.has_authoritative_state() {

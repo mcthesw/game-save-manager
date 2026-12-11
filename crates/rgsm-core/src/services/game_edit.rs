@@ -55,6 +55,17 @@ impl ServiceContext {
         variables: &DeviceVariableEdits,
         source: HookSource,
     ) -> Result<Game> {
+        let reserved_keys = if storage_key.is_none() {
+            crate::config::cloud_bootstrap_inputs()
+                .ok()
+                .filter(|(_, _, state)| {
+                    state.cloud_namespace_generation == crate::config::CloudNamespaceGeneration::V2
+                })
+                .map(|(_, _, state)| state.known_deleted_game_ids.into_iter().collect::<Vec<_>>())
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
         let ((existed, game), config) = crate::config::edit_config(|config| {
             apply_device_variables(config, variables)?;
             let index = storage_key
@@ -92,7 +103,7 @@ impl ServiceContext {
                 );
                 game
             } else {
-                crate::backup::create_game_backup(draft, config)?
+                crate::backup::create_game_backup_with_reserved_keys(draft, config, &reserved_keys)?
             };
             Ok((previous.is_some(), saved))
         })?;

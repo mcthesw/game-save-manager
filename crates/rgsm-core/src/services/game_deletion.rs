@@ -8,7 +8,10 @@ use crate::cloud_sync::v2::{
     DeviceProfileRepository, SharedGameDeletion, SharedGameDeletionOutcome,
     SharedLibraryRepository,
 };
-use crate::config::{CloudNamespaceGeneration, cloud_bootstrap_inputs, remove_shared_game};
+use crate::config::{
+    CloudNamespaceGeneration, LocalState, SharedLibrary, cloud_bootstrap_inputs,
+    record_known_deleted_games, remove_shared_game,
+};
 
 use super::{CloudLibraryServiceError, ServiceContext, cloud_library_target::bound_v2_operator};
 
@@ -24,7 +27,7 @@ impl ServiceContext {
         &self,
     ) -> Result<Vec<DeletedCloudGameView>, CloudLibraryServiceError> {
         converge_local_deleted_games().await?;
-        let (_, profile, local_state) = cloud_bootstrap_inputs()?;
+        let (library, profile, local_state) = cloud_bootstrap_inputs()?;
         if local_state.cloud_namespace_generation != CloudNamespaceGeneration::V2 {
             return Err(CloudLibraryServiceError::ActiveLibraryUnavailable);
         }
@@ -54,6 +57,7 @@ impl ServiceContext {
             let cloud_archives_remain = cloud_prefix_has_entries(&operator, &archive_prefix)
                 .await
                 .map_err(crate::preclude::BackendError::from)?;
+            let protected = protected_local_directory_owners(&library, &local_state, game_id);
             let deletion_incomplete = shared.games.iter().any(|game| game.storage_key == *game_id)
                 || manifest.games.contains_key(game_id)
                 || profiles.iter().any(|profile| {
@@ -61,9 +65,12 @@ impl ServiceContext {
                         && profile.references_game(game_id, &name)
                 })
                 || cloud_archives_remain
-                || local_root
-                    .as_ref()
-                    .is_some_and(|root| root.join(game_id).exists());
+                || local_root.as_ref().is_some_and(|root| {
+                    root.join(game_id).exists()
+                        && !crate::cloud_sync::v2::game_deletion::directory_owned_by_another_game(
+                            root, game_id, &protected,
+                        )
+                });
             games.push(DeletedCloudGameView {
                 game_id: game_id.clone(),
                 name,
@@ -107,8 +114,10 @@ impl ServiceContext {
             .as_deref()
             .map(resolve_app_path)
             .ok_or(CloudLibraryServiceError::StorageLocationRequired)?;
+        let protected = protected_local_directory_owners(&library, &local_state, game_id);
         let outcome =
             SharedGameDeletion::new(operator, local_root, local_state.current_device_id, 3)
+                .with_protected_local_games(protected)
                 .delete(game_id, &game_name, confirmed)
                 .await?;
         remove_shared_game(game_id, &game_name)?;
@@ -117,19 +126,27 @@ impl ServiceContext {
 }
 
 pub(crate) async fn converge_local_deleted_games() -> Result<(), CloudLibraryServiceError> {
-    let (_, profile, local_state) = cloud_bootstrap_inputs()?;
+    let (library, profile, local_state) = cloud_bootstrap_inputs()?;
     if local_state.cloud_namespace_generation != CloudNamespaceGeneration::V2 {
         return Ok(());
     }
     let operator = bound_v2_operator(&local_state).await?;
     let registry = DeletionRegistryRepository::new(operator, 3).load().await?;
+    if !registry.deleted_games.is_empty() {
+        record_known_deleted_games(registry.deleted_games.keys().cloned())?;
+    }
     for (game_id, deletion) in registry.deleted_games {
         if local_state.is_local_game(&game_id) {
             continue;
         }
         if let Some(root) = profile.local_archive_root.as_deref().map(resolve_app_path) {
-            crate::cloud_sync::v2::game_deletion::remove_local_game_directory(&root, &game_id)
-                .await?;
+            let protected = protected_local_directory_owners(&library, &local_state, &game_id);
+            if !crate::cloud_sync::v2::game_deletion::directory_owned_by_another_game(
+                &root, &game_id, &protected,
+            ) {
+                crate::cloud_sync::v2::game_deletion::remove_local_game_directory(&root, &game_id)
+                    .await?;
+            }
         }
         let name = if deletion.name.is_empty() {
             game_id.as_str()
@@ -139,6 +156,32 @@ pub(crate) async fn converge_local_deleted_games() -> Result<(), CloudLibrarySer
         remove_shared_game(&game_id, name)?;
     }
     Ok(())
+}
+
+fn protected_local_directory_owners(
+    library: &SharedLibrary,
+    local_state: &LocalState,
+    deleted_game_id: &str,
+) -> Vec<String> {
+    local_state
+        .local_games
+        .iter()
+        .map(|game| game.storage_key.clone())
+        .chain(
+            local_state
+                .pending_game_metadata
+                .keys()
+                .filter(|id| id.as_str() != deleted_game_id)
+                .cloned(),
+        )
+        .chain(
+            library
+                .games
+                .iter()
+                .filter(|game| game.storage_key != deleted_game_id)
+                .map(|game| game.storage_key.clone()),
+        )
+        .collect()
 }
 
 async fn cloud_prefix_has_entries(
@@ -470,6 +513,155 @@ mod tests {
                 .await
                 .expect("repeated confirmed deletion should converge idempotently");
             assert_deleted_cloud_game(&config, local_root.path(), &cloud_archive).await;
+        });
+    }
+
+    #[test]
+    fn deleted_cloud_game_does_not_wipe_case_variant_local_game_and_reserves_key() {
+        let _config_lock = crate::config::lock_config_test_file();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("test runtime should build");
+        runtime.block_on(async {
+            const DELETED_ID: &str = "Demo";
+            const DELETED_NAME: &str = "Demo";
+            const LIBRARY_ID: &str = "22222222-2222-4222-8222-222222222222";
+
+            let _ = crate::app_dirs::get_app_data_dir();
+            let cloud_root = temp_dir::TempDir::new().expect("temporary Fs root should initialize");
+            let local_root =
+                temp_dir::TempDir::new().expect("temporary local archive root should initialize");
+            let save_dir = temp_dir::TempDir::new().expect("save dir should initialize");
+            let save_file = save_dir.path().join("slot.sav");
+            std::fs::write(&save_file, b"demo-save").expect("save fixture should write");
+
+            let current_device_id = get_current_device_id();
+            let mut config = Config {
+                backup_path: local_root.path().to_string_lossy().into_owned(),
+                games: vec![Game {
+                    name: DELETED_NAME.to_string(),
+                    storage_key: DELETED_ID.to_string(),
+                    save_paths: Vec::new(),
+                    game_paths: Default::default(),
+                    next_save_unit_id: 0,
+                    cloud_sync_enabled: true,
+                    auto_backup: None,
+                    auto_backup_limit: None,
+                    ludusavi_meta: None,
+                    device_bindings: Default::default(),
+                }],
+                ..Config::default()
+            };
+            config.settings.cloud_settings = CloudSettings {
+                backend: Backend::Fs,
+                root_path: cloud_root.path().to_string_lossy().into_owned(),
+                ..CloudSettings::default()
+            };
+            let _config_state =
+                ConfigTestStateGuard::replace_with(&config).expect("config state should isolate");
+            set_config_local(&config).expect("effective V2 configuration should persist");
+            let (library, profile, _) =
+                cloud_bootstrap_inputs().expect("persisted configuration should load");
+            activate_cloud_namespace_v2(&library, &profile, LIBRARY_ID)
+                .expect("configuration should activate the V2 namespace");
+
+            let operator = CloudSyncSessionConfig::from(&config.settings.cloud_settings)
+                .get_op()
+                .expect("Fs operator should initialize");
+            let empty_library = SharedLibrary {
+                schema_version: library.schema_version,
+                games: Vec::new(),
+            };
+            CloudLibraryBootstrap::new(operator.clone(), 2)
+                .create_empty(
+                    &crate::cloud_sync::v2::CloudNamespaceDescriptor::with_library_id(LIBRARY_ID),
+                    &empty_library,
+                    &profile,
+                )
+                .await
+                .expect("empty Cloud Namespace should bootstrap");
+            SharedLibraryRepository::new(operator.clone(), 2)
+                .compare_replace(&empty_library, &library)
+                .await
+                .expect("Shared Game should publish");
+            DeviceProfileRepository::new(operator.clone(), 2)
+                .publish(current_device_id, &profile)
+                .await
+                .expect("acting Device Profile should publish");
+
+            let service = ServiceContext::new(Arc::new(HookPipeline::new(vec![])));
+            service
+                .permanently_delete_cloud_game(DELETED_ID, true)
+                .await
+                .expect("confirmed deletion should succeed");
+
+            // Adding a case-variant game after permanent deletion must reserve
+            // the deleted key instead of colliding on case-insensitive volumes.
+            let draft: crate::backup::GameDraft = serde_json::from_value(serde_json::json!({
+                "name": "demo",
+                "save_paths": [{
+                    "source": {
+                        "type": "devicePaths",
+                        "unit_type": "File",
+                        "paths": {
+                            current_device_id.as_str(): save_file.to_string_lossy().as_ref()
+                        }
+                    }
+                }]
+            }))
+            .expect("draft fixture should deserialize");
+            let added = service
+                .add_game(&draft, crate::hooks::HookSource::UserManual)
+                .await
+                .expect("creating case-variant local game should succeed");
+            assert_eq!(added.storage_key, "demo_2");
+
+            // Even if a local-only game already holds the exact case-variant
+            // storage key ("demo") before learning about "Demo"'s deletion,
+            // replaying deletion convergence must never remove its directory.
+            let mut colliding_config = get_config().expect("config should reload");
+            let lower_dir = local_root.path().join("demo");
+            std::fs::create_dir_all(&lower_dir).expect("case-variant dir should create");
+            let sentinel = lower_dir.join("Backups.json");
+            std::fs::write(&sentinel, b"{\"name\":\"demo\",\"backups\":[]}")
+                .expect("sentinel catalog should write");
+            colliding_config.games.push(Game {
+                name: "demo-colliding".to_string(),
+                storage_key: "demo".to_string(),
+                save_paths: Vec::new(),
+                game_paths: Default::default(),
+                next_save_unit_id: 0,
+                cloud_sync_enabled: false,
+                auto_backup: None,
+                auto_backup_limit: None,
+                ludusavi_meta: None,
+                device_bindings: Default::default(),
+            });
+            set_config_local(&colliding_config).expect("colliding local game should persist");
+
+            converge_local_deleted_games()
+                .await
+                .expect("first convergence should succeed");
+            converge_local_deleted_games()
+                .await
+                .expect("second convergence should succeed");
+            assert!(
+                sentinel.is_file(),
+                "case-variant local game's backup directory must not be deleted by a cloud game tombstone"
+            );
+            let deleted_views = service
+                .deleted_cloud_games()
+                .await
+                .expect("deleted game listing should succeed");
+            let demo_view = deleted_views
+                .iter()
+                .find(|item| item.game_id == DELETED_ID)
+                .expect("deleted game should be listed");
+            assert!(
+                !demo_view.deletion_incomplete,
+                "directory owned by another local game must not mark the deleted cloud game incomplete"
+            );
         });
     }
 }
