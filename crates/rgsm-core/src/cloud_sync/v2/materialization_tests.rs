@@ -958,3 +958,63 @@ async fn pending_plan_skips_a_snapshot_deleted_remotely() {
     assert!(resumed.is_none());
     assert!(!root.path().join("deck-materialize.json").exists());
 }
+
+#[tokio::test]
+async fn upload_removes_orphan_cloud_object_when_snapshot_is_deleted_concurrently() {
+    let operator = seeded_memory_operator().await;
+    let root = temp_dir::TempDir::new().expect("temporary directory should initialize");
+    let local_file = archive_path(
+        &root.path().join("pc").join("game"),
+        "snapshot",
+        ArchiveFormat::Zip,
+        None,
+    );
+    std::fs::create_dir_all(local_file.parent().unwrap()).unwrap();
+    std::fs::write(&local_file, b"upload-bytes").unwrap();
+
+    let mut manifest = CloudManifest::default();
+    let mut game = GameManifest::new("game");
+    game.upsert_live(live("snapshot", b"upload-bytes", false))
+        .unwrap();
+    manifest.games.insert("game".into(), game);
+    write_manifest(&operator, &manifest).await;
+
+    let pc = materializer(operator.clone(), root.path(), "pc");
+    let remote_path = cloud_archive_path("game", "snapshot", ArchiveFormat::Zip, None).unwrap();
+
+    // Prime the round cache with the Live manifest, then flip the remote
+    // manifest to FinalTombstone so upload streams bytes and hits ExpectedLive
+    // during publication — mirroring a concurrent deletion from another device.
+    let error = super::with_read_round(async {
+        let _cached = super::CloudManifestRepository::new(operator.clone(), CLOUD_MANIFEST_PATH, 2)
+            .load()
+            .await
+            .unwrap();
+        manifest
+            .games
+            .get_mut("game")
+            .unwrap()
+            .snapshots
+            .get_mut("snapshot")
+            .unwrap()
+            .state = SnapshotState::FinalTombstone {
+            kind: DeletionKind::User,
+        };
+        write_manifest(&operator, &manifest).await;
+        pc.upload("game", "snapshot")
+            .await
+            .expect_err("publishing a deleted snapshot must fail")
+    })
+    .await;
+
+    assert!(matches!(
+        error,
+        MaterializationError::Manifest(super::ManifestRepositoryError::Manifest(
+            super::ManifestError::ExpectedLive(ref id)
+        )) if id == "snapshot"
+    ));
+    assert!(
+        !operator.exists(&remote_path).await.unwrap(),
+        "orphan cloud object uploaded during concurrent global deletion must be removed"
+    );
+}
