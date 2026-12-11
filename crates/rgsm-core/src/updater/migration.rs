@@ -84,7 +84,12 @@ pub fn update_config<P: AsRef<Path>>(path: P) -> Result<bool, UpdaterError> {
 
     warn!(target: "rgsm::updater", "Config schema requires migration, updating...");
     // Create backup
-    backup_config(path)?;
+    let backup_file = backup_config(path)?;
+    info!(
+        target: "rgsm::updater",
+        "Preserved pre-upgrade config at {}",
+        backup_file.display()
+    );
 
     // Migrate based on version
     let detected_steam_roots = if nightly {

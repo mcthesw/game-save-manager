@@ -27,7 +27,7 @@ title: 数据备份与迁移
 
 | 位置 | 内容 | 能否删除 |
 | --- | --- | --- |
-| `GameSaveManager.config.json.bak` | 升级前的旧配置 | 只在回退旧版时需要，改回 `GameSaveManager.config.json` 即可 |
+| `GameSaveManager.config.json.bak`（及 `*.<哈希>.bak`） | 升级前的旧配置 | 只在回退旧版时需要，将对应升级留下的 `.bak` 改回 `GameSaveManager.config.json` 即可 |
 | `GameSaveManager.config.json.backup.0` 至 `.4` | 保存设置前自动留下的配置备份，用于恢复配置 | 可以，但会失去可恢复的配置 |
 | `GameSaveManager.host.json` | 本机 API 的端口和 Token | 可以，下次启动重新生成，Token 会变 |
 | `ludusavi_manifest.yaml`、`ludusavi_manifest.meta.json` | 手动更新的游戏识别清单 | 可以，之后使用程序内置清单 |

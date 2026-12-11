@@ -60,7 +60,7 @@ The old configuration is converted automatically and the change is **one-way**: 
 - Grouped settings navigation, with About folded into Settings; one result notification per backup or restore
 - The current snapshot is highlighted, and timestamps can show relative time
 - Choose whether the app opens on Favorites or All
-- Opt-in **check for updates at startup**; Windows installers download in the background and install when you press "Restart and install", while portable, Linux, and macOS builds stay manual
+- Opt-in **check for updates at startup**; Windows installers download in the background and install when you press "Restart and install", while portable, Linux, and macOS builds stay manual. Older versions (1.8 and 1.9 test builds) do not include the updater, so install 1.9.1 manually once before using in-app updates.
 - A local API section in Settings shows the address and manages its token
 - A native English documentation site
 
@@ -115,7 +115,7 @@ The old configuration is converted automatically and the change is **one-way**: 
 - **History of games in the Cloud Library stays in ZIP format.** "Upgrade local snapshots" does not convert it and it keeps syncing normally; new backups use 7z.
 - **The tray's auto-backup interval menu** (5/10/30/60 minutes and off) is gone; intervals are set per game in its backup settings.
 - **Installation locations that cannot be matched to one game** stay under **Settings → Auto scan → Unmatched installation directories** for you to confirm.
-- **The old configuration file**: after the upgrade the data directory keeps only `GameSaveManager.config.json.bak` (the configuration from before the upgrade). To go back to an older version, rename it back to `GameSaveManager.config.json`. If you used a 1.9 test build, the old configuration file is renamed to `.bak` at the first start as well. See [Backing up and moving your data](/docs/extras/json) for what each file does.
+- **The old configuration file**: before upgrading, the original configuration is preserved as `GameSaveManager.config.json.bak` (or `GameSaveManager.config.json.<hash>.bak` when an earlier `.bak` with different contents already exists). To go back to an older version, rename the matching `.bak` file back to `GameSaveManager.config.json`. If you used a 1.9 test build, the old configuration file is renamed to `.bak` at the first start as well. See [Backing up and moving your data](/docs/extras/json) for what each file does.
 - **Configuration from 1.9 test builds** is not guaranteed to upgrade; upgrading an existing 1.9 Cloud Library is handled separately, see [Upgrading to 1.9](/docs/help/upgrade).
 - **The portable build here is the slim variant** without the bundled Ludusavi database; update it from Settings when needed.
 

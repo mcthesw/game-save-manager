@@ -27,7 +27,7 @@ The configuration directory contains cloud credentials. Store it securely.
 
 | Location | Contents | Can it be deleted? |
 | --- | --- | --- |
-| `GameSaveManager.config.json.bak` | The configuration from before the upgrade | Only needed to roll back to an older version: rename it back to `GameSaveManager.config.json` |
+| `GameSaveManager.config.json.bak` (and `*.<hash>.bak`) | The configuration from before the upgrade | Only needed to roll back to an older version: rename the matching `.bak` file back to `GameSaveManager.config.json` |
 | `GameSaveManager.config.json.backup.0` to `.4` | Configuration backups made automatically before settings are saved, used to restore the configuration | Yes, but you lose those restore points |
 | `GameSaveManager.host.json` | The local API port and token | Yes. It is regenerated at the next start, with a new token |
 | `ludusavi_manifest.yaml`, `ludusavi_manifest.meta.json` | The game detection list you updated manually | Yes. The built-in list is used afterwards |
