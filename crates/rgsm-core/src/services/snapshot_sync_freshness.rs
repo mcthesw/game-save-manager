@@ -56,20 +56,38 @@ impl FreshnessProbe {
             .is_ok_and(|last| last.as_ref() == Some(&current))
     }
 
-    /// Remember a successful round. A round can also write the manifest, the
-    /// device profile or descriptions without reporting an outcome, so the
-    /// signature taken before it is not trusted; list again.
+    /// Remember a successful round only when the cloud signature stayed
+    /// identical from start to finish. If the remote library changed during
+    /// the round (either from our own write or from another device pushing a
+    /// concurrent update), clear the cached checkpoint so the next timer check
+    /// runs one compensating round and observes any concurrent remote change
+    /// before steady-state skipping resumes.
     pub(super) async fn record(self) {
-        let cloud = library_signature(&self.operator).await.ok().flatten();
-        let checkpoint = cloud
-            .zip(local_fingerprint())
-            .map(|(cloud, local)| Checkpoint {
-                library_id: self.library_id,
-                cloud,
-                local,
-            });
+        let after_cloud = library_signature(&self.operator).await.ok().flatten();
+        let checkpoint = Self::stable_checkpoint(
+            self.library_id,
+            self.cloud,
+            after_cloud,
+            local_fingerprint(),
+        );
         if let Ok(mut last) = LAST_ROUND.lock() {
             *last = checkpoint;
+        }
+    }
+
+    fn stable_checkpoint(
+        library_id: String,
+        before_cloud: Option<String>,
+        after_cloud: Option<String>,
+        local: Option<u64>,
+    ) -> Option<Checkpoint> {
+        match (before_cloud, after_cloud, local) {
+            (Some(before), Some(after), Some(local)) if before == after => Some(Checkpoint {
+                library_id,
+                cloud: after,
+                local,
+            }),
+            _ => None,
         }
     }
 }
@@ -77,5 +95,37 @@ impl FreshnessProbe {
 pub(super) fn forget_last_round() {
     if let Ok(mut last) = LAST_ROUND.lock() {
         *last = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn record_with_changed_signature_clears_checkpoint_until_stable() {
+        // Another device updated the cloud while the round was running (S0 -> S1):
+        // must not cache S1 as already processed.
+        assert!(
+            FreshnessProbe::stable_checkpoint(
+                "lib".into(),
+                Some("sig-0".into()),
+                Some("sig-1".into()),
+                Some(42),
+            )
+            .is_none()
+        );
+
+        // Once the next round runs cleanly against S1 with no change (S1 -> S1),
+        // S1 is cached and steady-state ticks can skip.
+        let stable = FreshnessProbe::stable_checkpoint(
+            "lib".into(),
+            Some("sig-1".into()),
+            Some("sig-1".into()),
+            Some(42),
+        )
+        .expect("unchanged round should cache checkpoint");
+        assert_eq!(stable.cloud, "sig-1");
+        assert_eq!(stable.local, 42);
     }
 }
