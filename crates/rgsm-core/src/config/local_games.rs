@@ -8,6 +8,7 @@ use crate::device::DeviceId;
 impl ConfigurationOwners {
     pub(crate) fn validate_local_games(&self) -> Result<(), OwnershipError> {
         SharedLibrary {
+            preferences: None,
             schema_version: self.shared_library.schema_version,
             games: self.local_state.local_games.clone(),
         }

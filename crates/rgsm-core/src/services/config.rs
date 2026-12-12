@@ -153,6 +153,24 @@ mod tests {
     }
 
     #[test]
+    fn restoring_backup_preferences_does_not_change_other_devices() {
+        let _lock = crate::config::lock_config_test_file();
+        let (_, _state) = connected_config();
+        let mut edited = get_config().unwrap();
+        edited.settings.max_auto_backup_count += 1;
+        set_config_local(&edited).unwrap();
+        let svc = ServiceContext::new(Arc::new(HookPipeline::new(vec![])));
+        let restored = svc.restore_config_backup(0).unwrap();
+        assert_ne!(
+            edited.settings.max_auto_backup_count,
+            restored.settings.max_auto_backup_count
+        );
+        let (_, _, state) = config::cloud_bootstrap_inputs().unwrap();
+        assert!(state.preferences.backup_override);
+        assert!(!state.preferences.arrangement_override);
+    }
+
+    #[test]
     fn restore_preserves_v2_sync_and_management() {
         let _lock = crate::config::lock_config_test_file();
         let (_, _state) = connected_config();

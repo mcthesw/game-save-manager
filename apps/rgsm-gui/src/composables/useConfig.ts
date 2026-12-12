@@ -39,6 +39,19 @@ async function readConfig(libraryOnly: boolean, isCurrent = () => true): Promise
     if (!isCurrent()) return false;
     if (libraryOnly) {
       const updated = copyConfig(result.data);
+      if (isEqual(config.value.favorites, baseline.favorites)) {
+        config.value.favorites = result.data.favorites;
+        baseline.favorites = updated.favorites;
+      }
+      for (const key of Object.keys(updated.settings) as (keyof Config['settings'])[]) {
+        if (
+          isEqual(config.value.settings[key], baseline.settings[key]) &&
+          !isEqual(updated.settings[key], baseline.settings[key])
+        ) {
+          Reflect.set(config.value.settings, key, result.data.settings[key]);
+          Reflect.set(baseline.settings, key, updated.settings[key]);
+        }
+      }
       baseline.games = updated.games;
       baseline.devices = updated.devices;
       // Cloud metadata refresh must not replace local settings being edited.

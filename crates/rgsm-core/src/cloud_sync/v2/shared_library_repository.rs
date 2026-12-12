@@ -222,6 +222,7 @@ mod tests {
 
     fn library(limit: Option<u32>) -> SharedLibrary {
         SharedLibrary {
+            preferences: None,
             schema_version: V2_CONFIG_SCHEMA_VERSION,
             games: vec![SharedGame {
                 name: "Example".into(),

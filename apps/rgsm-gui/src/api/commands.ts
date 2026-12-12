@@ -48,6 +48,9 @@ export const commands = {
   async exportCloudJoinCode() {
     return unwrap(await sdk.exportCloudJoinCode());
   },
+  async libraryPreferences(edit?: types.PreferenceEdit) {
+    return unwrap(await sdk.libraryPreferences({ body: { edit } }));
+  },
   async reuseCloudDeviceLocations(deviceId: string, options: types.ProfileCopyOptions) {
     return unwrap(
       await sdk.reuseCloudDeviceLocations({ body: { deviceId, confirmed: true, options } })

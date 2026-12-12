@@ -443,6 +443,7 @@ mod tests {
                 .get_op()
                 .expect("Fs operator should initialize");
             let empty_library = SharedLibrary {
+                preferences: None,
                 schema_version: library.schema_version,
                 games: Vec::new(),
             };
@@ -630,6 +631,7 @@ mod tests {
                 .get_op()
                 .expect("Fs operator should initialize");
             let empty_library = SharedLibrary {
+                preferences: None,
                 schema_version: library.schema_version,
                 games: Vec::new(),
             };

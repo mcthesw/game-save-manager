@@ -314,11 +314,12 @@ pub(crate) fn reconcile_game_metadata(
     remote: &SharedLibrary,
     completed: &[String],
     conflicts: &[String],
+    submitted: &super::SharedPreferences,
 ) -> Result<(), ConfigError> {
     let _guard = CONFIG_STORE_LOCK
         .lock()
         .map_err(|_| ConfigError::StoreLockPoisoned)?;
-    OwnerStore::runtime().reconcile_game_metadata(expected, remote, completed, conflicts)?;
+    OwnerStore::runtime().reconcile_library(expected, remote, completed, conflicts, submitted)?;
     Ok(())
 }
 

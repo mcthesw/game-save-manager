@@ -2,6 +2,7 @@
 import { Download, MonitorSmartphone } from '@lucide/vue';
 
 import type { Device } from '../api/commands';
+import LibraryPreferences from './LibraryPreferences.vue';
 import CloudDeviceProfilesPanel from './CloudDeviceProfilesPanel.vue';
 import { $t } from '../i18n';
 import { KButton, KInput } from '../ui/kit';
@@ -51,6 +52,7 @@ const deviceName = defineModel<string>('deviceName', { required: true });
       />
     </div>
 
+    <LibraryPreferences v-if="props.showCloudProfiles" class="mt-5" />
     <CloudDeviceProfilesPanel
       v-if="props.showCloudProfiles"
       class="mt-5"

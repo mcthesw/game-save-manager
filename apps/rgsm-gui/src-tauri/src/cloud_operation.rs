@@ -10,11 +10,12 @@ use tokio_util::sync::CancellationToken;
 #[derive(Default, Debug, PartialEq)]
 pub struct Changes {
     pub full: bool,
+    pub preferences: bool,
     pub games: BTreeSet<String>,
 }
 impl Changes {
     pub fn is_empty(&self) -> bool {
-        !self.full && self.games.is_empty()
+        !self.full && !self.preferences && self.games.is_empty()
     }
 }
 #[derive(Clone, Default)]
@@ -59,6 +60,11 @@ impl CloudOperationState {
 
     pub fn take_changes(&self) -> Changes {
         std::mem::take(&mut *self.changes.lock().unwrap())
+    }
+
+    pub fn request_preferences(&self) {
+        self.changes.lock().unwrap().preferences = true;
+        self.wakeup.notify_one();
     }
 
     pub fn request_sync(&self) {

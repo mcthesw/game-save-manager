@@ -47,6 +47,11 @@ export type ArchiveFormat = 'zip' | 'seven_z';
 
 export type ArchiveIntegrity = 'verified' | 'missing' | 'mismatch';
 
+export type Arrangement = {
+  favorites: Array<FavoriteTreeNode>;
+  order: Array<string>;
+};
+
 /**
  * Per-game auto-backup configuration.
  * Presence (`Some`) enables the timer; absence (`None`) disables it.
@@ -103,6 +108,18 @@ export type Backend =
       secret_access_key: string;
       type: 'S3';
     };
+
+export type BackupPreferences = {
+  add_new_to_favorites: boolean;
+  compression_preset: CompressionPreset;
+  confirm_before_apply_latest: boolean;
+  confirm_before_apply_snapshot: boolean;
+  default_delete_before_apply: boolean;
+  extra_backup_when_apply: boolean;
+  max_auto_backup_count: number;
+  max_extra_backup_count: number;
+  prompt_when_auto_backup: boolean;
+};
 
 export type BatchDeleteSnapshotsRequest = {
   dates: Array<string>;
@@ -1196,6 +1213,30 @@ export type PermanentlyDeleteCloudGameRequest = {
 
 export type PlatformKind = 'windows' | 'linux' | 'macOs';
 
+export type PreferenceChoice = 'override' | 'inherit' | 'publish' | 'merge';
+
+export type PreferenceEdit = {
+  backup: boolean;
+  choice: PreferenceChoice;
+  revision: string;
+};
+
+export type PreferenceRequest = {
+  edit?: null | PreferenceEdit;
+};
+
+export type PreferenceReview = {
+  arrangement_conflict: boolean;
+  arrangement_override: boolean;
+  backup_conflict: boolean;
+  backup_override: boolean;
+  local: SharedPreferences;
+  pending: boolean;
+  revision: string;
+  shared?: null | SharedPreferences;
+  suggested?: null | Arrangement;
+};
+
 export type PreviewSaveUnitResolutionRequest = {
   game: Game;
   saveUnit: SaveUnit;
@@ -1603,6 +1644,11 @@ export type SharedGameDeletionOutcome = {
   game_id: string;
   removed_cloud_objects: number;
   removed_snapshots: number;
+};
+
+export type SharedPreferences = {
+  arrangement: Arrangement;
+  backup: BackupPreferences;
 };
 
 /**
@@ -3092,6 +3138,26 @@ export type KeepV2LocalProgressResponses = {
 
 export type KeepV2LocalProgressResponse =
   KeepV2LocalProgressResponses[keyof KeepV2LocalProgressResponses];
+
+export type LibraryPreferencesData = {
+  body: PreferenceRequest;
+  path?: never;
+  query?: never;
+  url: '/api/v1/library-preferences';
+};
+
+export type LibraryPreferencesErrors = {
+  400: ApiError;
+};
+
+export type LibraryPreferencesError = LibraryPreferencesErrors[keyof LibraryPreferencesErrors];
+
+export type LibraryPreferencesResponses = {
+  200: PreferenceReview;
+};
+
+export type LibraryPreferencesResponse =
+  LibraryPreferencesResponses[keyof LibraryPreferencesResponses];
 
 export type ListConfigBackupsData = {
   body?: never;

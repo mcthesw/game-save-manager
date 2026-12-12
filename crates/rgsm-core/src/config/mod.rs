@@ -6,7 +6,11 @@ mod game_identity;
 mod legacy_file;
 mod local_games;
 mod pending_game_metadata;
+mod preferences;
 pub use pending_game_metadata::{MetadataDecision, PendingGameMetadata};
+pub use preferences::{
+    PreferenceEdit, PreferenceReview, PreferenceState, SharedPreferences, library_preferences,
+};
 pub(crate) mod owner_store;
 mod ownership;
 mod profile_reuse;

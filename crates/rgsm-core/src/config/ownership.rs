@@ -53,6 +53,8 @@ pub struct ConfigurationOwners {
 
 #[derive(Debug, Serialize, Deserialize, Clone, Type, utoipa::ToSchema, PartialEq, Eq)]
 pub struct SharedLibrary {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preferences: Option<super::SharedPreferences>,
     pub schema_version: u32,
     pub games: Vec<SharedGame>,
 }
@@ -267,6 +269,8 @@ pub struct DeviceBehaviorSettings {
 
 #[derive(Debug, Serialize, Deserialize, Clone, Type, utoipa::ToSchema)]
 pub struct LocalState {
+    #[serde(default)]
+    pub preferences: super::PreferenceState,
     pub schema_version: u32,
     pub legacy_version: String,
     pub current_device_id: DeviceId,
@@ -306,6 +310,7 @@ impl ConfigurationOwners {
         let mut config = config.clone();
         config.bind_legacy_game_references();
         let shared_library = SharedLibrary {
+            preferences: None,
             schema_version: V2_CONFIG_SCHEMA_VERSION,
             games: config.games.iter().map(SharedGame::from).collect(),
         };
@@ -381,6 +386,7 @@ impl ConfigurationOwners {
                 cloud_namespace_generation: CloudNamespaceGeneration::LegacyV1,
                 cloud_library_id: None,
                 local_games: Vec::new(),
+                preferences: Default::default(),
                 game_order: config
                     .games
                     .iter()
@@ -502,6 +508,7 @@ impl ConfigurationOwners {
         incoming.local_state.cloud_library_id = self.local_state.cloud_library_id.clone();
         incoming.local_state.known_deleted_game_ids =
             self.local_state.known_deleted_game_ids.clone();
+        incoming.local_state.preferences = self.local_state.preferences.clone();
         self.local_state = incoming.local_state;
         self.device_profiles.retain(|device_id, _| {
             device_id == &current_device_id || incoming_device_ids.contains(device_id)

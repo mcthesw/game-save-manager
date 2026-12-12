@@ -18,6 +18,29 @@
         "release_notes": "更新内容",
         "manual_download": "手动下载"
     },
+    "library_preferences": {
+        "title": "资料库偏好",
+        "arrangement": "收藏与游戏顺序",
+        "backup": "备份与恢复",
+        "override": "仅在本机设置",
+        "hint": "默认与其他设备共享。开启本机覆盖后，更改只对本机生效。",
+        "pending": "待同步",
+        "conflict": "请确认两台设备的改动",
+        "local": "本机",
+        "shared": "资料库",
+        "inherit": "采用资料库设置",
+        "publish": "共享本机版本",
+        "private": "仅在本机保留",
+        "merge": "应用建议的合并",
+        "suggested": "建议结果",
+        "on": "开",
+        "off": "关",
+        "empty": "暂无收藏",
+        "confirm": "采用最新资料库设置并取消本机覆盖？",
+        "error": "无法更新偏好",
+        "order": "游戏顺序",
+        "favorites": "收藏"
+    },
     "cloud_join": {
         "reuse": {
             "title": "复制设备设置",

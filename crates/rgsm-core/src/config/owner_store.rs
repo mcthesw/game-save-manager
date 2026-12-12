@@ -110,6 +110,7 @@ impl OwnerStore {
         if let Some(existing) = existing {
             owners.preserve_local_scope(&existing);
             owners.capture_metadata_changes(&existing);
+            owners.local_state.preferences = existing.local_state.preferences.clone();
             owners.local_state.cloud_namespace_generation =
                 existing.local_state.cloud_namespace_generation;
             owners.local_state.cloud_library_id = existing.local_state.cloud_library_id;
@@ -209,6 +210,10 @@ impl OwnerStore {
             accepted_library,
             &HashMap::from([(current_device_id, accepted_profile.clone())]),
         );
+        owners.initialize_preferences(
+            expected_local_profile.games.is_empty()
+                && expected_local_profile.private_favorites.is_empty(),
+        );
         owners.local_state.cloud_namespace_generation = CloudNamespaceGeneration::V2;
         owners.local_state.cloud_library_id = Some(library_id.to_string());
         self.write(&owners)
@@ -280,6 +285,9 @@ impl OwnerStore {
             return Err(OwnerStoreError::SharedLibraryInputsChanged);
         }
         accepted.validate()?;
+        if expected.preferences.is_none() && owners.local_state.preferences.base.is_none() {
+            owners.local_state.preferences.base = accepted.preferences.clone();
+        }
         owners.shared_library = accepted.clone();
         self.write(&owners)
     }
@@ -311,6 +319,19 @@ impl OwnerStore {
             .games
             .retain(|game| game.storage_key != game_id);
         let mut changed = owners.shared_library.games.len() != previous_game_count;
+        let order = &mut owners.local_state.game_order;
+        let previous = order.len();
+        order.retain(|id| id != game_id);
+        changed |= previous != order.len();
+        for preferences in [
+            &mut owners.shared_library.preferences,
+            &mut owners.local_state.preferences.base,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            changed |= preferences.remove_game(game_id);
+        }
         changed |= owners
             .local_state
             .pending_game_metadata
@@ -864,12 +885,41 @@ mod tests {
             .unwrap()
             .quick_action
             .quick_action_game_id = Some("game".into());
+        owners.local_state.game_order = vec!["game".to_string()];
+        let preferences = crate::config::SharedPreferences::capture(
+            &owners.shared_library,
+            &owners.device_profiles[&owners.local_state.current_device_id],
+            &owners.local_state,
+        );
+        assert!(!preferences.arrangement.order.is_empty());
+        owners.shared_library.preferences = Some(preferences.clone());
+        owners.local_state.preferences.base = Some(preferences);
         store.write(&owners).unwrap();
 
         store.remove_shared_game("game", "Example").unwrap();
 
         let stored = store.load().unwrap();
         assert!(stored.shared_library.games.is_empty());
+        assert!(stored.local_state.game_order.is_empty());
+        assert!(
+            stored
+                .shared_library
+                .preferences
+                .unwrap()
+                .arrangement
+                .order
+                .is_empty()
+        );
+        assert!(
+            stored
+                .local_state
+                .preferences
+                .base
+                .unwrap()
+                .arrangement
+                .order
+                .is_empty()
+        );
         assert!(stored.device_profiles.values().all(|profile| {
             !profile.games.contains_key("game")
                 && profile.quick_action.quick_action_game_id.is_none()

@@ -11,7 +11,7 @@ use super::{CloudLibraryServiceError, cloud_library_target::bound_v2_operator};
 /// Publish per-game local edits and accept remote definitions. No local store
 /// guard is held across network I/O; the final merge reads current local state.
 pub(super) async fn refresh_shared_library() -> Result<(), CloudLibraryServiceError> {
-    let (_, _, local_state) = cloud_bootstrap_inputs()?;
+    let (_, profile, local_state) = cloud_bootstrap_inputs()?;
     if local_state.cloud_namespace_generation != CloudNamespaceGeneration::V2 {
         return Ok(());
     }
@@ -55,6 +55,9 @@ pub(super) async fn refresh_shared_library() -> Result<(), CloudLibraryServiceEr
             }
         }
     }
+    let submitted = crate::config::SharedPreferences::capture(&accepted, &profile, &local_state);
+    accepted.preferences =
+        Some(submitted.publication(&local_state.preferences, remote.preferences.as_ref()));
     if accepted != remote {
         accepted = repository.compare_replace(&remote, &accepted).await?;
     }
@@ -70,7 +73,7 @@ pub(super) async fn refresh_shared_library() -> Result<(), CloudLibraryServiceEr
             })
             .await?;
     }
-    reconcile_game_metadata(&local_state, &accepted, &completed, &conflicts)?;
+    reconcile_game_metadata(&local_state, &accepted, &completed, &conflicts, &submitted)?;
     let (_, current, state) = cloud_bootstrap_inputs()?;
     let mut desired = current.without_local_games(&state);
     for id in state.pending_game_metadata.keys() {
