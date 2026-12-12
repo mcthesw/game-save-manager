@@ -43,11 +43,13 @@ export function useGameDeletion() {
     const cloudChecked = preview?.status === 'ok' ? preview.data.cloud_checked : true;
     const confirmKey = everywhere
       ? 'manage.delete_everywhere_confirm'
-      : unuploaded === 0
-        ? 'manage.delete_local_confirm'
-        : cloudChecked
-          ? 'manage.delete_local_unuploaded_confirm'
-          : 'manage.delete_local_unchecked_confirm';
+      : game.shared && preview?.status !== 'ok'
+        ? 'manage.delete_local_unknown_confirm'
+        : unuploaded === 0
+          ? 'manage.delete_local_confirm'
+          : cloudChecked
+            ? 'manage.delete_local_unuploaded_confirm'
+            : 'manage.delete_local_unchecked_confirm';
     try {
       await feedback.prompt($t(confirmKey, { game: game.name, count: unuploaded }), label, {
         type: 'error',
