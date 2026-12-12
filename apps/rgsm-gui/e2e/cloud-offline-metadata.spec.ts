@@ -138,3 +138,71 @@ test('offline metadata conflict uses the existing definition choice and keeps lo
     await session.close(failed);
   }
 });
+
+test('independent rule and name changes require approval before publishing both', async ({
+  browser,
+}, testInfo) => {
+  const runRoot = await createRunRoot('offline-merge');
+  const seeded = await seedEmptyCloudWithLocalGame(runRoot);
+  const session = await startDualSession(browser, {
+    ...seeded,
+    runRoot,
+    label: 'offline-merge',
+  });
+  let failed = false;
+  const sharedPath = cloudPaths(seeded.cloudRoot).sharedLibrary;
+  try {
+    await createLibrary(session.pageA);
+    const original = await readJson(sharedPath);
+    await writeFile(sharedPath, 'offline test');
+    const game = await getLocalGame(session.hostA, GAME_NAME);
+    await updateGameViaApi(session.hostA, STORAGE_KEY, { ...game, name: 'My offline title' });
+    const gameDefinition = (
+      original.games as Array<{
+        storage_key: string;
+        name: string;
+        save_units: Array<{ id: number; source: unknown }>;
+        next_save_unit_id: number;
+      }>
+    ).find((game) => game.storage_key === STORAGE_KEY)!;
+    const id = gameDefinition.next_save_unit_id++;
+    gameDefinition.save_units.push({ id, source: { type: 'concrete', unit_type: 'Folder' } });
+    await writeFile(sharedPath, JSON.stringify(original));
+    const refresh = await hostPost(session.hostA, '/api/v1/refresh-cloud-archive-library');
+    expect(refresh.ok, refresh.raw).toBe(true);
+    await createSnapshotForGame(session.hostA, 'My offline title', 'During a metadata conflict');
+    await openGame(session.pageA, 'My offline title');
+    await session.pageA.getByRole('button', { name: 'Choose game definition' }).click();
+    const dialog = session.pageA.getByRole('dialog', {
+      name: 'Choose game definition',
+      exact: true,
+    });
+    const submit = dialog.getByRole('button', { name: 'Use selected definition', exact: true });
+    await expect(
+      dialog.locator('button[aria-pressed="true"]').filter({ hasText: 'My offline title' })
+    ).toHaveCount(1);
+    await expect(
+      dialog.locator('button[aria-pressed="true"]').filter({ hasText: 'Folder' })
+    ).toHaveCount(1);
+    expect((await readJson(sharedPath)).games).toEqual(original.games);
+    await session.pageA.setViewportSize({ width: 800, height: 660 });
+    await session.pageA.screenshot({
+      path: testInfo.outputPath('independent-changes.png'),
+      animations: 'disabled',
+    });
+    await submit.click();
+    await expect(dialog).toBeHidden();
+    expect((await readJson(sharedPath)).games).toContainEqual(
+      expect.objectContaining({
+        storage_key: STORAGE_KEY,
+        name: 'My offline title',
+        save_units: gameDefinition.save_units,
+      })
+    );
+  } catch (error) {
+    failed = true;
+    throw error;
+  } finally {
+    await session.close(failed);
+  }
+});

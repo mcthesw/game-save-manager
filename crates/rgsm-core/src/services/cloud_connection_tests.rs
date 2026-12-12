@@ -140,6 +140,7 @@ fn independent_local_game_can_be_reviewed_published_and_enabled_after_connecting
             .service
             .resolve_pending_definitions(
                 &[JoinGameDecision {
+                    selections: None,
                     local_game_id: item.local_game_id.clone(),
                     local_fingerprint: item.local_fingerprint.clone(),
                     cloud_fingerprint: item.cloud_fingerprint.clone(),
@@ -298,6 +299,7 @@ fn failed_choice_publication_keeps_the_local_definition_for_retry() {
             .items
             .remove(0);
         let decisions = [JoinGameDecision {
+            selections: None,
             local_game_id: item.local_game_id,
             local_fingerprint: item.local_fingerprint,
             cloud_fingerprint: item.cloud_fingerprint,
@@ -351,6 +353,7 @@ fn deleted_cloud_identity_cannot_remove_pending_local_protection() {
         // review without resurrecting the deleted identity.
         for action in [JoinGameAction::KeepCloud, JoinGameAction::AddLocal] {
             let decision = JoinGameDecision {
+                selections: None,
                 local_game_id: item.local_game_id.clone(),
                 local_fingerprint: item.local_fingerprint.clone(),
                 cloud_fingerprint: item.cloud_fingerprint.clone(),
@@ -530,6 +533,7 @@ fn metadata_conflict_uses_existing_choice_while_other_games_publish() {
             .service
             .resolve_pending_definitions(
                 &[JoinGameDecision {
+                    selections: None,
                     local_game_id: item.local_game_id,
                     local_fingerprint: item.local_fingerprint,
                     cloud_fingerprint: item.cloud_fingerprint,

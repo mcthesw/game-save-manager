@@ -6,6 +6,7 @@ mod deletion;
 mod deletion_registry;
 mod descriptions;
 pub(crate) use descriptions::sync_descriptions;
+pub(crate) mod definition_merge;
 mod freshness;
 mod game_comparison;
 pub(crate) mod game_deletion;

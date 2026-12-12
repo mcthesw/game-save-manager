@@ -20,7 +20,26 @@ const emit = defineEmits<{
 const feedback = useFeedback();
 const review = ref<CloudLibraryJoinReview | null>(null);
 const actions = ref(new Map<string, JoinGameAction>());
+const selections = ref<Record<string, Record<string, boolean>>>({});
 const selectedId = ref('');
+function choose(id: string, key: string, local: boolean) {
+  const values = selections.value[id];
+  if (!values) return;
+  values[key] = local;
+  actions.value.set(id, 'replace_cloud');
+}
+function missing(item: CloudLibraryJoinItem) {
+  return (
+    item.choices?.some(
+      (choice) => selections.value[item.local_game_id]?.[choice.key] === undefined
+    ) ?? false
+  );
+}
+function label(key: string) {
+  if (key === 'name') return $t('sync_settings.library.join.game_name');
+  if (key === 'recognition') return $t('sync_settings.library.join.recognition');
+  return $t('sync_settings.library.join.unit_number', { id: key });
+}
 const loading = ref(false);
 const joining = ref(false);
 const visible = computed({
@@ -49,7 +68,9 @@ const unresolvedCount = computed(
   () =>
     review.value?.items.filter(
       (item) =>
-        item.classification === 'game_definition_conflict' && !actions.value.has(item.local_game_id)
+        item.classification === 'game_definition_conflict' &&
+        (!actions.value.has(item.local_game_id) ||
+          (actions.value.get(item.local_game_id) === 'replace_cloud' && missing(item)))
     ).length ?? 0
 );
 
@@ -94,6 +115,19 @@ async function loadReview() {
             : 'keep_cloud',
         ])
     );
+    selections.value = Object.fromEntries(
+      review.value.items.map((item) => [
+        item.local_game_id,
+        Object.fromEntries(
+          (item.choices ?? []).flatMap((choice) =>
+            choice.prefer_local == null ? [] : [[choice.key, choice.prefer_local]]
+          )
+        ),
+      ])
+    );
+    for (const item of review.value.items) {
+      if (item.choices?.length) actions.value.set(item.local_game_id, 'replace_cloud');
+    }
     selectedId.value =
       review.value.items.find((item) => item.classification !== 'same')?.local_game_id ??
       review.value.items[0]?.local_game_id ??
@@ -114,7 +148,12 @@ function decisionOptions(item: CloudLibraryJoinItem): { value: JoinGameAction; l
     options.push({ value: 'add_local', label: $t('sync_settings.library.join.add_local') });
   }
   if (item.classification === 'game_definition_conflict') {
-    options.push({ value: 'replace_cloud', label: $t('sync_settings.library.join.replace_cloud') });
+    options.push({
+      value: 'replace_cloud',
+      label: item.choices?.length
+        ? $t('sync_settings.library.join.merge')
+        : $t('sync_settings.library.join.replace_cloud'),
+    });
   }
   return options;
 }
@@ -131,6 +170,10 @@ function decisions(): JoinGameDecision[] {
               local_fingerprint: item.local_fingerprint,
               cloud_fingerprint: item.cloud_fingerprint,
               action,
+              selections:
+                action === 'replace_cloud' && item.choices?.length
+                  ? selections.value[item.local_game_id]
+                  : undefined,
             },
           ]
         : [];
@@ -139,7 +182,7 @@ function decisions(): JoinGameDecision[] {
 
 async function submit() {
   if (!review.value || joining.value || unresolvedCount.value) return;
-  if (replacementCount.value > 0) {
+  if (replacementCount.value > 0 && !(props.gameId && selected.value?.choices?.length)) {
     try {
       await feedback.confirm(
         $t('sync_settings.library.join.replace_warning', { count: replacementCount.value }),
@@ -286,7 +329,31 @@ watch(
             >
               {{ selected.local_name }}
             </h4>
-            <div class="text-sm">
+            <div v-if="selected.choices?.length" class="flex flex-col gap-3">
+              <div v-for="row in selected.choices" :key="row.key" class="min-w-0">
+                <div class="mb-1 text-xs text-text-dim">{{ label(row.key) }}</div>
+                <div class="grid grid-cols-2 gap-2">
+                  <button
+                    v-for="local in [true, false]"
+                    :key="String(local)"
+                    type="button"
+                    :aria-pressed="selections[selected.local_game_id]?.[row.key] === local"
+                    class="cursor-pointer rounded-sm border border-border bg-transparent p-2 text-left text-sm wrap-anywhere text-text aria-pressed:border-accent aria-pressed:bg-accent-soft"
+                    @click="choose(selected.local_game_id, row.key, local)"
+                  >
+                    <span class="block text-xs text-text-dim">{{
+                      local
+                        ? $t('sync_settings.library.join.local')
+                        : $t('sync_settings.library.join.cloud')
+                    }}</span>
+                    <span>{{
+                      (local ? row.local : row.remote) ?? $t('sync_settings.library.join.absent')
+                    }}</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+            <div v-else class="text-sm">
               <div
                 class="grid grid-cols-[6rem_minmax(0,1fr)_minmax(0,1fr)] gap-3 border-b border-border pb-2 text-xs font-medium text-text-dim"
               >
