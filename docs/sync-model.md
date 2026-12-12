@@ -1,6 +1,6 @@
 # Synchronization model
 
-**Status:** accepted 1.9 behavior
+**Scope** — 1.9 baseline. The [1.9.2 design](architecture-1.9.2.md) records pending changes to device adoption, configuration merges, background work and Game removal.
 
 This document records the agreed synchronization behavior. Local backup, cloud transfer, and restoring live game saves remain separate operations.
 
@@ -24,7 +24,9 @@ The player owns multiple Devices, but only some Games overlap. Cloud sync must b
 
 Connecting, migrating, or refreshing a cloud library preserves Games that exist only locally, including their save paths and backups. Absence from a cloud directory is not a deletion request. Local-only definitions remain separate from the accepted Shared Library, so ordinary local edits do not publish them or require a working cloud connection.
 
-An existing cloud library connects automatically from saved settings. Cloud Games appear without a separate join step. Equal definitions with the same stable identity need no choice; different identities remain distinct even when their names match. If a local definition and the cloud definition disagree for the same identity, the local version stays usable until the player selects one whole definition. Transfers and shared deletion records exclude that Game until the choice is made; unrelated Games continue normally. Choosing a definition does not apply a Snapshot to live save files.
+An existing cloud library connects automatically from saved settings. Equal definitions with the same stable identity need no choice. Different identities remain distinct even when their names match. The 1.9 baseline offers a choice between whole definitions for a conflict.
+
+The 1.9.2 target separates discovery from management. A new cloud Game stays in the cloud list until the player adds it on this Device. Concurrent edits to one definition with different results require a merge preview and confirmation. The local candidate stays usable while the choice is pending, unrelated Games continue normally, and resolving a definition never applies a Snapshot to live save files.
 
 ## Domain model
 

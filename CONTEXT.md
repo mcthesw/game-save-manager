@@ -2,6 +2,8 @@
 
 Game Save Manager helps players preserve, restore, and synchronize game progress across devices.
 
+The [1.9.2 architecture](docs/architecture-1.9.2.md) describes the target behavior for configuration, synchronization and built-in extensions. The rules marked 1.9.2 below are design decisions pending implementation.
+
 ## Language
 
 Each term carries up to three annotations:
@@ -361,15 +363,16 @@ _Avoid_: absolute source path, Save Unit
 - **Cloud Library Bootstrap** creates a new **Shared Library** only after the player explicitly confirms a genuinely empty **Cloud Namespace**.
 - Creating or cutting over a V2 **Cloud Namespace** assigns one **Cloud Library Identity**; joining adopts the existing identity.
 - Ordinary V2 cloud operations require the remote **Cloud Library Identity** to match **Local State**; only explicit reconnection may bind a different identity.
-- A **Game Definition Conflict** is distinct from a **Cloud Sync Conflict**: the former chooses a whole portable **Game** definition, while the latter chooses save progress.
-- A **Game Definition Conflict** may keep the existing shared definition or replace it with the complete local portable definition; it never merges individual fields.
+- A **Game Definition Conflict** concerns portable configuration. A **Cloud Sync Conflict** concerns save progress. Resolving configuration never applies a **Snapshot**.
+- In 1.9.2, concurrent edits with different results for the same **Game** require a confirmed preview. Suggest independent changes together and ask the player to resolve competing edits. Compare each **Save Unit** as a whole by stable ID.
 - Deferring a **Game Definition Conflict** changes neither the **Shared Library** nor the unresolved local candidate.
-- Concurrent changes to different **Games** may coexist in the **Shared Library**, while concurrent changes to one Game produce a **Game Definition Conflict**.
+- Concurrent changes to different **Games** may coexist in the **Shared Library**. Identical results require no choice.
+- In 1.9.2, newly discovered cloud **Games** remain unmanaged until the player adds them on that **Device**.
 - Disabling **Game Cloud Sync** changes only the current **Device Profile** and leaves local capture, restore, live save data, the **Game**, every **Snapshot**, and all Archive copies intact.
 - Disabled **Game Cloud Sync**, **Device Visibility**, and **Local Archive Eviction** are independent current-Device choices.
 - Re-enabling **Game Cloud Sync** publishes accumulated Snapshot records and the Device's **Current Position** before the remembered **Sync Mode** resumes.
 - Only **Permanent Shared Game Deletion** removes a **Game** from the **Shared Library**.
-- **Permanent Shared Game Deletion** removes the Game's complete Snapshot graph, every **Current Position**, and every available Archive copy.
+- **Permanent Shared Game Deletion** removes the Game's shared Snapshot graph, every **Current Position**, and the Archive copies covered by that deletion. In 1.9.2, a **Device** receiving a **Game Tombstone** preserves unpublished or uncertain local Archives separately without republishing the Game.
 - A **Game Tombstone** outlives deleted Game state and prevents an offline **Device** from restoring it.
 - **Device Visibility** changes presentation without changing **Game Cloud Sync**, **Sync Mode**, or archive availability.
 - A **Device Profile** remembers exactly one **Sync Mode** for each **Game**, including while **Game Cloud Sync** is disabled.
