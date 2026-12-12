@@ -266,6 +266,7 @@ export type {
   DeferProgressNoticesRequest,
   DeferProgressNoticesResponse,
   DeferProgressNoticesResponses,
+  DefinitionChoice,
   DeletedCloudGameView,
   DeleteExtraBackupData,
   DeleteExtraBackupError,

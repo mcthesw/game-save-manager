@@ -30,6 +30,8 @@ pub struct CloudLibraryJoinItem {
     pub cloud_fingerprint: Option<String>,
     pub classification: GameJoinClassification,
     pub difference: GameDefinitionDifference,
+    #[serde(default)]
+    pub choices: Vec<super::definition_merge::DefinitionChoice>,
 }
 
 #[derive(Debug)]
@@ -64,6 +66,8 @@ pub struct JoinGameDecision {
     pub local_fingerprint: String,
     pub cloud_fingerprint: Option<String>,
     pub action: JoinGameAction,
+    #[serde(default)]
+    pub selections: Option<std::collections::BTreeMap<String, bool>>,
 }
 
 pub struct CloudLibraryJoin<T: CloudLibraryTransport> {
@@ -91,6 +95,30 @@ impl<T: CloudLibraryTransport> CloudLibraryJoin<T> {
     ) -> Result<CloudLibraryJoinReview, CloudLibraryJoinError> {
         let (_, cloud) = self.load_supported().await?;
         build_review(local, &cloud)
+    }
+
+    pub(crate) async fn review_edits(
+        &self,
+        local: &SharedLibrary,
+        state: &crate::config::LocalState,
+    ) -> Result<CloudLibraryJoinReview, CloudLibraryJoinError> {
+        let (descriptor, cloud) = self.load_supported().await?;
+        if state.cloud_library_id.as_ref() != Some(&descriptor.library_id) {
+            return Err(CloudLibraryJoinError::JoinUnavailable("library_changed"));
+        }
+        let mut review = build_review(local, &cloud)?;
+        for item in &mut review.items {
+            if let Some(edit) = state.pending_game_metadata.get(&item.local_game_id)
+                && let Some(remote) = cloud
+                    .games
+                    .iter()
+                    .find(|game| game.storage_key == item.local_game_id)
+            {
+                item.choices =
+                    super::definition_merge::preview(edit.base.as_ref(), &edit.desired, remote);
+            }
+        }
+        Ok(review)
     }
 
     pub async fn join(
@@ -215,6 +243,7 @@ fn build_review(
                     .map(|game| game.portable_fingerprint())
                     .transpose()?,
                 classification: candidate.classification,
+                choices: vec![],
                 difference: difference(&candidate.local, cloud),
             })
         })
@@ -255,6 +284,11 @@ fn validate_decisions(
         if !local_ids.contains(decision.local_game_id.as_str())
             || !seen.insert(decision.local_game_id.as_str())
         {
+            return Err(CloudLibraryJoinError::InvalidDecision(
+                decision.local_game_id.clone(),
+            ));
+        }
+        if decision.selections.is_some() && decision.action != JoinGameAction::ReplaceCloud {
             return Err(CloudLibraryJoinError::InvalidDecision(
                 decision.local_game_id.clone(),
             ));
@@ -334,7 +368,14 @@ fn apply_decisions(
                     ));
                 }
                 let retention = latest.games[index].snapshot_retention;
-                latest.games[index] = local_game.clone();
+                latest.games[index] = if let Some(choices) = &decision.selections {
+                    super::definition_merge::apply(local_game, &latest.games[index], choices)
+                        .ok_or_else(|| {
+                            CloudLibraryJoinError::InvalidDecision(decision.local_game_id.clone())
+                        })?
+                } else {
+                    local_game.clone()
+                };
                 latest.games[index].snapshot_retention = retention;
             }
         }

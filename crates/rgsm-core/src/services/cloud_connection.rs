@@ -97,7 +97,7 @@ impl ServiceContext {
             .load()
             .await?;
         let mut review = CloudLibraryJoin::new(operator, 3)
-            .review(&candidates)
+            .review_edits(&candidates, &state)
             .await?;
         // Local-only definitions need an explicit AddLocal decision too. A
         // remotely deleted identity must never be offered for republication.

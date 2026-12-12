@@ -308,6 +308,7 @@ export type CloudLibraryCutoverReview = {
 };
 
 export type CloudLibraryJoinItem = {
+  choices?: Array<DefinitionChoice>;
   classification: GameJoinClassification;
   cloud_fingerprint?: string | null;
   cloud_names: Array<string>;
@@ -529,6 +530,13 @@ export type CutoverUnlistedGame = {
 
 export type DeferProgressNoticesRequest = {
   ids: Array<string>;
+};
+
+export type DefinitionChoice = {
+  key: string;
+  local?: string | null;
+  prefer_local?: boolean | null;
+  remote?: string | null;
 };
 
 export type DeleteExtraBackupRequest = {
@@ -917,6 +925,9 @@ export type JoinGameDecision = {
   cloud_fingerprint?: string | null;
   local_fingerprint: string;
   local_game_id: string;
+  selections?: {
+    [key: string]: boolean;
+  } | null;
 };
 
 export type KeepLocalProgressOutcome = {

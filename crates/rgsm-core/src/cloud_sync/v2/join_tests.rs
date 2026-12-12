@@ -35,6 +35,7 @@ async fn keep_cloud_rejects_a_definition_changed_after_review() {
     let changed = library(vec![game("same-id", "Changed later", 3)]);
     let join = CloudLibraryJoin::with_transport(transport(&changed), 2);
     let decision = JoinGameDecision {
+        selections: None,
         local_game_id: "same-id".into(),
         local_fingerprint: review.items[0].local_fingerprint.clone(),
         cloud_fingerprint: review.items[0].cloud_fingerprint.clone(),
@@ -82,6 +83,7 @@ async fn unrelated_cloud_edits_do_not_invalidate_a_reviewed_choice() {
         .sort_by(|left, right| left.storage_key.cmp(&right.storage_key));
     let join = CloudLibraryJoin::with_transport(transport(&changed), 2);
     let decision = JoinGameDecision {
+        selections: None,
         local_game_id: "same-id".into(),
         local_fingerprint: review.items[0].local_fingerprint.clone(),
         cloud_fingerprint: review.items[0].cloud_fingerprint.clone(),
@@ -101,6 +103,7 @@ async fn keep_cloud_rejects_a_definition_removed_after_review() {
     let item = build_review(&local, &reviewed).unwrap().items.remove(0);
     let join = CloudLibraryJoin::with_transport(transport(&library(vec![])), 2);
     let decision = JoinGameDecision {
+        selections: None,
         local_game_id: item.local_game_id,
         local_fingerprint: item.local_fingerprint,
         cloud_fingerprint: item.cloud_fingerprint,
@@ -126,6 +129,7 @@ async fn same_title_does_not_supply_an_unrelated_definition_fingerprint() {
     assert!(item.cloud_fingerprint.is_none());
     let join = CloudLibraryJoin::with_transport(transport(&cloud), 2);
     let decision = JoinGameDecision {
+        selections: None,
         local_game_id: item.local_game_id,
         local_fingerprint: item.local_fingerprint,
         cloud_fingerprint: item.cloud_fingerprint,
@@ -297,6 +301,7 @@ async fn join_adds_and_replaces_whole_games_then_publishes_profile() {
         .items
         .iter()
         .map(|item| JoinGameDecision {
+            selections: None,
             local_game_id: item.local_game_id.clone(),
             local_fingerprint: item.local_fingerprint.clone(),
             cloud_fingerprint: item.cloud_fingerprint.clone(),
@@ -346,6 +351,7 @@ async fn stale_replacement_does_not_write() {
     let reviewed_cloud = library(vec![game("game", "Cloud", 1)]);
     let review = build_review(&local, &reviewed_cloud).unwrap();
     let decision = JoinGameDecision {
+        selections: None,
         local_game_id: "game".into(),
         local_fingerprint: review.items[0].local_fingerprint.clone(),
         cloud_fingerprint: review.items[0].cloud_fingerprint.clone(),
