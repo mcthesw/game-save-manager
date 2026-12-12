@@ -4,7 +4,7 @@ use super::{
 };
 use crate::cloud_sync::v2::{DeletionRegistryRepository, DeviceProfileRepository};
 use crate::config::{
-    cloud_bootstrap_inputs, replace_current_device_profile, reuse_profile_locations,
+    cloud_bootstrap_inputs, replace_profile_with_enrollment, reuse_profile_locations,
 };
 use thiserror::Error;
 
@@ -104,7 +104,7 @@ impl ServiceContext {
             )
             .await
             .map_err(ProfileReuseError::publish_failed)?;
-        replace_current_device_profile(&current, &accepted)
+        replace_profile_with_enrollment(&current, &accepted, options.additional_mode)
             .map_err(ProfileReuseError::local_save_failed)?;
         Ok(count)
     }

@@ -1260,6 +1260,7 @@ export type PreviewSaveUnitResolutionRequest = {
 
 export type ProfileCopyOptions = {
   additionalGames?: Array<string>;
+  additionalMode?: null | SyncMode;
   automation?: boolean;
   feedback?: boolean;
   hotkeys?: boolean;

@@ -112,6 +112,11 @@ test('cloud join code previews without changes, confirms an existing library, an
     const extra = reuseDialog.getByRole('checkbox', { name: 'Echo Keep' });
     await expect(extra).not.toBeChecked();
     await extra.click();
+    const mode = reuseDialog.getByRole('combobox', { name: 'Sync for newly added games' });
+    await expect(mode).toContainText('Cloud Backup');
+    await mode.click();
+    await pageB.getByRole('option', { name: 'Off', exact: true }).click();
+    await expect(mode).toContainText('Off');
     await reuseDialog.getByRole('checkbox', { name: 'Game and save locations' }).click();
     await expect(reuseDialog.getByText(/Check that these paths/)).toBeVisible();
     await pageB.screenshot({ path: testInfo.outputPath('acceptance-profile-reuse.png') });

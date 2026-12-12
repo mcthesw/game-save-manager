@@ -560,3 +560,44 @@ fn settings_saves_keep_connected_definitions_but_edit_local_ones() {
         .collect::<Vec<_>>();
     assert_eq!(names, ["Connected", "Renamed locally"]);
 }
+
+#[test]
+fn batch_enrollment_queues_only_new_games_and_leaves_history_remote() {
+    let (_root, store, before) = fixture();
+    let mut remote = remote_library(&before);
+    remote.games.extend(before.shared_library.games.clone());
+    store
+        .connect_v2(
+            &before.shared_library,
+            &before.device_profiles["pc"],
+            &before.local_state,
+            &remote,
+            "library-a",
+            &before.local_state.cloud_settings,
+        )
+        .unwrap();
+    let owners = store.load().unwrap();
+    let current = &owners.device_profiles["pc"];
+    let accepted = current.for_shared_library(&remote);
+    assert!(current.games.contains_key("local-game"));
+    assert!(!current.games.contains_key("cloud-game"));
+    store
+        .replace_current_profile(
+            current,
+            &accepted,
+            Some(crate::config::SyncMode::CloudBackup),
+        )
+        .unwrap();
+    let saved = store.load().unwrap();
+    assert_eq!(saved.local_state.pending_policy.len(), 1);
+    let request = saved.local_state.pending_policy["cloud-game"]
+        .enable
+        .as_ref()
+        .unwrap();
+    assert_eq!(request.mode, crate::config::SyncMode::CloudBackup);
+    assert_eq!(
+        request.catch_up,
+        crate::config::InitialCatchUpPolicy::KeepRemote
+    );
+    assert!(!saved.device_profiles["pc"].games["cloud-game"].cloud_sync_enabled);
+}

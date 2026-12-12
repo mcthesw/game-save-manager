@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { existsSync } from 'node:fs';
-import { GAME_NAME } from './support/constants';
+import { DEVICE_A_NAME, GAME_NAME } from './support/constants';
 import {
   cloudPaths,
   expectSharedLibraryHasGame,
@@ -15,6 +15,8 @@ import {
   downloadSnapshot,
   expectLibraryKind,
   openGame,
+  openDeviceSettings,
+  libraryDevices,
   openSyncSettings,
   refreshCloudView,
 } from './support/gui';
@@ -90,6 +92,57 @@ test('game added after empty V2 creation is published for the second device', as
     await openGame(session.pageB);
     await downloadSnapshot(session.pageB, snapshotId);
     expect(existsSync(localArchivePath(seeded.deviceB.appDataDir, snapshotId))).toBe(true);
+  } catch (error) {
+    failed = true;
+    throw error;
+  } finally {
+    await session.close(failed);
+  }
+});
+
+test('batch enrollment defaults to cloud backup and keeps existing archives remote', async ({
+  browser,
+}, testInfo) => {
+  const runRoot = await createRunRoot('batch-enrollment');
+  const seeded = await seedEmptyCloudWithLocalGame(runRoot, { gameOnB: false });
+  const session = await startDualSession(browser, {
+    ...seeded,
+    runRoot,
+    label: 'batch-enrollment',
+  });
+  let failed = false;
+  try {
+    const { pageA, pageB, hostA, hostB } = session;
+    await createLibrary(pageA);
+    const snapshot = await createPublishedSnapshot(pageA, hostA, 'Before enrollment');
+    await connectLibrary(pageB);
+    await openDeviceSettings(pageB);
+    const row = libraryDevices(pageB)
+      .locator('div.border-t')
+      .filter({ has: pageB.getByText(DEVICE_A_NAME, { exact: true }) });
+    await row.getByRole('button', { name: 'Copy settings' }).click();
+    const dialog = pageB.getByRole('dialog');
+    await dialog.getByRole('checkbox', { name: GAME_NAME }).click();
+    await pageB.setViewportSize({ width: 800, height: 660 });
+    await expect(
+      dialog.getByRole('combobox', { name: 'Sync for newly added games' })
+    ).toContainText('Cloud Backup');
+    await pageB.screenshot({ path: testInfo.outputPath('batch-enrollment.png') });
+    await dialog.getByRole('button', { name: 'Copy settings', exact: true }).click();
+    await expect(dialog).toBeHidden();
+    await expect
+      .poll(
+        async () =>
+          (
+            await hostPost<Array<{ managed: boolean; sync_mode: string; enable_pending: boolean }>>(
+              hostB,
+              '/api/v1/get-current-device-game-statuses'
+            )
+          ).data[0],
+        { timeout: 20000 }
+      )
+      .toMatchObject({ managed: true, sync_mode: 'cloud_backup', enable_pending: false });
+    expect(existsSync(localArchivePath(seeded.deviceB.appDataDir, snapshot))).toBe(false);
   } catch (error) {
     failed = true;
     throw error;

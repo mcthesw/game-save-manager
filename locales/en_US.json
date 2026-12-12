@@ -45,7 +45,7 @@
         "reuse": {
             "title": "Copy device settings",
             "action": "Copy settings",
-            "confirm": "Copy once from {device}. Game settings apply to games managed on both devices. Sync modes stay unchanged.",
+            "confirm": "Copy once from {device}. Games already managed here keep their sync modes.",
             "success": "Copied settings for {count} games",
             "locations": "Game and save locations",
             "automation": "Automatic backups, limits and process monitoring",
@@ -53,7 +53,8 @@
             "feedback": "Notifications and sound preferences",
             "soundFiles": "Custom sound files (paths only)",
             "paths": "Check that these paths work on this computer before continuing.",
-            "additional": "Also manage these games here with cloud sync off",
+            "additional": "Also manage these games on this device",
+            "mode": "Sync for newly added games",
             "confirm_required": "Confirm before reusing another device's save locations",
             "own_device": "Choose another device's settings to reuse, not this device's own",
             "unavailable": "This device's published settings are unavailable",

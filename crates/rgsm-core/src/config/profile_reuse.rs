@@ -1,6 +1,5 @@
 use std::collections::HashMap;
 
-#[cfg(test)]
 use super::SyncMode;
 use super::{DeviceProfile, SharedGame, SharedLibrary};
 use crate::device::{DeviceResourceKind, DeviceResourceSource};
@@ -14,6 +13,8 @@ pub struct ProfileCopyOptions {
     pub feedback: bool,
     pub sound_files: bool,
     pub additional_games: Vec<String>,
+    /// Omitted by older clients. Existing managed games never change mode.
+    pub additional_mode: Option<SyncMode>,
 }
 
 /// Only explicitly selected games may become managed. They start with cloud sync off.
