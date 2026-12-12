@@ -556,6 +556,7 @@ export type DeletedCloudGameView = {
   deletion_incomplete: boolean;
   game_id: string;
   name: string;
+  recovered_folder?: string | null;
 };
 
 export type DetachSnapshotRequest = {

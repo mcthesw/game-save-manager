@@ -48,6 +48,9 @@ async function retry(game: DeletedCloudGameView) {
     >
       <div class="flex min-w-0 flex-col">
         <strong class="truncate text-sm text-text">{{ game.name }}</strong>
+        <small v-if="game.recovered_folder" class="break-all text-warning">{{
+          $t('sync_settings.archives.games.recovered', { path: game.recovered_folder })
+        }}</small>
         <small class="truncate font-mono text-[11px] text-text-dim">{{ game.game_id }}</small>
       </div>
       <div class="flex shrink-0 items-center gap-1.5">

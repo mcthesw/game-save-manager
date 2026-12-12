@@ -20,6 +20,7 @@ pub struct DeletedCloudGameView {
     pub game_id: String,
     pub name: String,
     pub deletion_incomplete: bool,
+    pub recovered_folder: Option<String>,
 }
 
 impl ServiceContext {
@@ -75,6 +76,9 @@ impl ServiceContext {
                 game_id: game_id.clone(),
                 name,
                 deletion_incomplete,
+                recovered_folder: local_root
+                    .as_ref()
+                    .and_then(|root| recovered_folder(root, game_id)),
             });
         }
         Ok(games)
@@ -115,6 +119,9 @@ impl ServiceContext {
             .map(resolve_app_path)
             .ok_or(CloudLibraryServiceError::StorageLocationRequired)?;
         let protected = protected_local_directory_owners(&library, &local_state, game_id);
+        if confirmed && registry.deleted_games.contains_key(game_id) {
+            preserve_unconfirmed(&local_root, game_id, &protected)?;
+        }
         let outcome =
             SharedGameDeletion::new(operator, local_root, local_state.current_device_id, 3)
                 .with_protected_local_games(protected)
@@ -141,12 +148,7 @@ pub(crate) async fn converge_local_deleted_games() -> Result<(), CloudLibrarySer
         }
         if let Some(root) = profile.local_archive_root.as_deref().map(resolve_app_path) {
             let protected = protected_local_directory_owners(&library, &local_state, &game_id);
-            if !crate::cloud_sync::v2::game_deletion::directory_owned_by_another_game(
-                &root, &game_id, &protected,
-            ) {
-                crate::cloud_sync::v2::game_deletion::remove_local_game_directory(&root, &game_id)
-                    .await?;
-            }
+            preserve_unconfirmed(&root, &game_id, &protected)?;
         }
         let name = if deletion.name.is_empty() {
             game_id.as_str()
@@ -156,6 +158,50 @@ pub(crate) async fn converge_local_deleted_games() -> Result<(), CloudLibrarySer
         remove_shared_game(&game_id, name)?;
     }
     Ok(())
+}
+
+// A game tombstone contains no list of verified archive hashes. Missing
+// cloud history is therefore not proof that any local file was uploaded.
+// Rename the complete directory on the same volume, keeping its catalog.
+fn preserve_unconfirmed(
+    root: &std::path::Path,
+    id: &str,
+    protected: &[String],
+) -> Result<(), crate::cloud_sync::v2::SharedGameDeletionError> {
+    use crate::cloud_sync::v2::game_deletion::{
+        cloud_game_archive_prefix, directory_owned_by_another_game,
+    };
+    cloud_game_archive_prefix(id)?;
+    if directory_owned_by_another_game(root, id, protected) {
+        return Ok(());
+    }
+    let source = root.join(id);
+    if !source.try_exists()? {
+        return Ok(());
+    }
+    let target = root.join(format!("{}{}", recovery_prefix(id), uuid::Uuid::new_v4()));
+    std::fs::rename(source, &target)?;
+    log::warn!(
+        "Preserved unconfirmed local backups in {}",
+        target.display()
+    );
+    Ok(())
+}
+
+fn recovery_prefix(id: &str) -> String {
+    format!(
+        "recovered-{:016x}-",
+        xxhash_rust::xxh3::xxh3_64(id.as_bytes())
+    )
+}
+
+fn recovered_folder(root: &std::path::Path, id: &str) -> Option<String> {
+    let prefix = recovery_prefix(id);
+    std::fs::read_dir(root)
+        .ok()?
+        .flatten()
+        .find(|entry| entry.file_name().to_string_lossy().starts_with(&prefix))
+        .map(|entry| entry.path().to_string_lossy().into_owned())
 }
 
 fn protected_local_directory_owners(
@@ -513,6 +559,20 @@ mod tests {
                 .await
                 .expect("repeated confirmed deletion should converge idempotently");
             assert_deleted_cloud_game(&config, local_root.path(), &cloud_archive).await;
+
+            // A returning device can still have a snapshot that was never published.
+            let dir = local_root.path().join(GAME_ID);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("offline.7z"), b"unique").unwrap();
+            converge_local_deleted_games().await.unwrap();
+            converge_local_deleted_games().await.unwrap();
+            assert!(!dir.exists());
+            let copies = std::fs::read_dir(local_root.path())
+                .unwrap()
+                .flatten()
+                .filter_map(|entry| std::fs::read(entry.path().join("offline.7z")).ok())
+                .collect::<Vec<_>>();
+            assert_eq!(copies, vec![b"unique".to_vec()]);
         });
     }
 
