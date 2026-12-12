@@ -16,6 +16,7 @@ pub struct ReuseLocationsRequest {
     pub device_id: String,
     #[serde(default)]
     pub confirmed: bool,
+    pub options: Option<rgsm_core::config::ProfileCopyOptions>,
 }
 
 #[utoipa::path(post, path = "/api/v1/reuse-cloud-device-locations", operation_id = "reuseCloudDeviceLocations",
@@ -31,11 +32,25 @@ pub async fn reuse(
     }
     crate::cloud_operation::run_after_cancelling(state.app(), async {
         let count = ServiceContext::new(state.app().state::<HookPipelineState>().snapshot())
-            .reuse_cloud_device_locations(&request.device_id, true)
+            .reuse_cloud_device_locations(
+                &request.device_id,
+                true,
+                &request
+                    .options
+                    .unwrap_or_else(|| rgsm_core::config::ProfileCopyOptions {
+                        locations: true,
+                        ..Default::default()
+                    }),
+            )
             .await
             .map_err(ApiError::from_command)?;
         let config = get_config().map_err(ApiError::from_command)?;
-        crate::hooks::rebuild_pipeline(state.app(), &config);
+        super::rebuild_pipeline_and_fire_config_saved(
+            state.app(),
+            config,
+            rgsm_core::hooks::HookSource::UserManual,
+        )
+        .await;
         Ok(Json(count))
     })
     .await

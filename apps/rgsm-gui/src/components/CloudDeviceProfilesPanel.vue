@@ -4,7 +4,7 @@ import { Copy, RefreshCw, Trash2 } from '@lucide/vue';
 import { commands, type CloudDeviceProfileView } from '../api/commands';
 import { $t } from '../i18n';
 import { notifyError, notifySuccess } from '../composables/useActivityCenter';
-import { KAlert, KButton, KTag } from '../ui/kit';
+import { KAlert, KButton, KTag, KDialog, KCheckbox } from '../ui/kit';
 import { useConfig } from '../composables/useConfig';
 import {
   clearCloudLibrary,
@@ -19,23 +19,46 @@ const loading = ref(false);
 const removing = ref('');
 const reusing = ref('');
 
-async function reuse(profile: CloudDeviceProfileView) {
-  try {
-    await feedback.confirm(
-      $t('cloud_join.reuse.confirm', { device: profile.name }),
-      $t('cloud_join.reuse.title'),
-      {
-        confirmButtonText: $t('cloud_join.reuse.action'),
-        cancelButtonText: $t('common.cancel'),
-        type: 'warning',
-      }
-    );
-  } catch {
-    return;
-  }
+const source = ref<CloudDeviceProfileView>();
+const { config, deviceGameStatuses } = useConfig();
+const open = ref(false);
+const groups = ['locations', 'automation', 'hotkeys', 'feedback', 'soundFiles'] as const;
+const defaults = () => ({
+  locations: false,
+  automation: false,
+  hotkeys: false,
+  feedback: false,
+  soundFiles: false,
+  additionalGames: [] as string[],
+});
+const options = ref(defaults());
+const extraGames = computed(() =>
+  config.value.games.filter(
+    (game) =>
+      game.storage_key &&
+      source.value?.managed_games.includes(game.storage_key) &&
+      deviceGameStatuses.value.some(
+        (item) => item.game_id === game.storage_key && item.shared && !item.managed
+      )
+  )
+);
+function select(profile: CloudDeviceProfileView) {
+  source.value = profile;
+  options.value = defaults();
+  open.value = true;
+}
+function toggle(id: string) {
+  const ids = options.value.additionalGames;
+  options.value.additionalGames = ids.includes(id)
+    ? ids.filter((value) => value !== id)
+    : [...ids, id];
+}
+async function reuse() {
+  const profile = source.value;
+  if (!profile || reusing.value) return;
   reusing.value = profile.device_id;
   try {
-    const result = await commands.reuseCloudDeviceLocations(profile.device_id);
+    const result = await commands.reuseCloudDeviceLocations(profile.device_id, options.value);
     if (result.status === 'error') {
       notifyError($t('cloud_join.reuse.save_failed'), result.error);
       return;
@@ -43,6 +66,7 @@ async function reuse(profile: CloudDeviceProfileView) {
     await useConfig().refreshConfig();
     clearCloudLibrary();
     await refreshCloudLibrary();
+    open.value = false;
     emit('reused');
     notifySuccess($t('cloud_join.reuse.success', { count: result.data }));
   } catch {
@@ -136,7 +160,7 @@ async function remove(profile: CloudDeviceProfileView) {
             size="sm"
             :disabled="!!removing || !!reusing"
             :loading="reusing === profile.device_id"
-            @click="reuse(profile)"
+            @click="select(profile)"
           >
             <template #icon><Copy :size="13" aria-hidden="true" /></template>
             {{ $t('cloud_join.reuse.action') }}
@@ -175,5 +199,40 @@ async function remove(profile: CloudDeviceProfileView) {
         </div>
       </div>
     </div>
+    <KDialog v-model:open="open" :title="$t('cloud_join.reuse.title')">
+      <div class="flex flex-col gap-3">
+        <p class="text-sm text-text-dim">
+          {{ $t('cloud_join.reuse.confirm', { device: source?.name }) }}
+        </p>
+        <KCheckbox v-for="key in groups" :key="key" v-model="options[key]">{{
+          $t('cloud_join.reuse.' + key)
+        }}</KCheckbox>
+        <KAlert v-if="options.locations || options.soundFiles" tone="warning">{{
+          $t('cloud_join.reuse.paths')
+        }}</KAlert>
+        <template v-if="extraGames.length">
+          <h4 class="mt-2 text-sm font-medium">{{ $t('cloud_join.reuse.additional') }}</h4>
+          <div class="flex max-h-44 flex-col gap-2 overflow-auto">
+            <KCheckbox
+              v-for="game in extraGames"
+              :key="game.storage_key"
+              :model-value="options.additionalGames.includes(game.storage_key!)"
+              @update:model-value="toggle(game.storage_key!)"
+              ><span class="break-all">{{ game.name }}</span></KCheckbox
+            >
+          </div>
+        </template>
+      </div>
+      <template #footer>
+        <KButton @click="open = false">{{ $t('common.cancel') }}</KButton>
+        <KButton
+          variant="primary"
+          :loading="!!reusing"
+          :disabled="!groups.some((k) => options[k]) && !options.additionalGames.length"
+          @click="reuse"
+          >{{ $t('cloud_join.reuse.action') }}</KButton
+        >
+      </template>
+    </KDialog>
   </section>
 </template>

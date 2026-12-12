@@ -173,7 +173,7 @@ impl<T: CloudLibraryTransport> CloudLibraryJoin<T> {
                 }
             }
 
-            let profile = local_profile.for_shared_library(&accepted);
+            let profile = local_profile.for_managed_games_in(&accepted);
             return Ok(CloudLibraryJoinResult {
                 library_id: descriptor.library_id,
                 shared_library: accepted,

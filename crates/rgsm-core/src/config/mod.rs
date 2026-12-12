@@ -10,6 +10,7 @@ pub use pending_game_metadata::{MetadataDecision, PendingGameMetadata};
 pub(crate) mod owner_store;
 mod ownership;
 mod profile_reuse;
+pub use profile_reuse::ProfileCopyOptions;
 pub(crate) use profile_reuse::reuse_profile_locations;
 #[cfg(test)]
 mod ownership_tests;

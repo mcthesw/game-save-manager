@@ -42,7 +42,7 @@ impl OwnerStore {
         }
         let effective = remote.with_local_games(&state.pending_definitions());
         let current = owners.device_profiles[&state.current_device_id].clone();
-        let profile = current.for_updated_library(&owners.shared_library, &effective);
+        let profile = current.for_managed_games_in(&effective);
         owners.accept_library(remote, &HashMap::from([(current.device.id, profile)]));
         self.write(&owners)
     }

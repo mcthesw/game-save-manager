@@ -60,6 +60,7 @@ impl ServiceContext {
         &self,
         device_id: &str,
         confirmed: bool,
+        options: &crate::config::ProfileCopyOptions,
     ) -> Result<usize, ProfileReuseError> {
         if !confirmed {
             return Err(ProfileReuseError::ConfirmationRequired);
@@ -95,7 +96,7 @@ impl ServiceContext {
                     && !registry.deleted_games.contains_key(&game.storage_key)
             })
             .collect::<Vec<_>>();
-        let (accepted, count) = reuse_profile_locations(&current, &source, &games);
+        let (accepted, count) = reuse_profile_locations(&current, &source, &games, options);
         repository
             .publish(
                 &state.current_device_id,

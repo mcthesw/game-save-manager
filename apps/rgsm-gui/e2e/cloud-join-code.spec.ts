@@ -106,14 +106,16 @@ test('cloud join code previews without changes, confirms an existing library, an
     const profileRow = libraryDevices(pageB)
       .locator('div.border-t')
       .filter({ has: pageB.getByText(DEVICE_A_NAME, { exact: true }) });
-    await profileRow.getByRole('button', { name: 'Reuse save locations' }).click();
+    await profileRow.getByRole('button', { name: 'Copy settings' }).click();
     const reuseDialog = pageB.getByRole('dialog');
-    await expect(
-      reuseDialog.getByText(/Check that they work on this computer first/)
-    ).toBeVisible();
-    await expect(reuseDialog.getByText(/manual sync with automatic backups off/)).toBeVisible();
+    await expect(reuseDialog.getByRole('button', { name: 'Copy settings' })).toBeDisabled();
+    const extra = reuseDialog.getByRole('checkbox', { name: 'Echo Keep' });
+    await expect(extra).not.toBeChecked();
+    await extra.click();
+    await reuseDialog.getByRole('checkbox', { name: 'Game and save locations' }).click();
+    await expect(reuseDialog.getByText(/Check that these paths/)).toBeVisible();
     await pageB.screenshot({ path: testInfo.outputPath('acceptance-profile-reuse.png') });
-    await reuseDialog.getByRole('button', { name: 'Reuse save locations', exact: true }).click();
+    await reuseDialog.getByRole('button', { name: 'Copy settings', exact: true }).click();
     await expect
       .poll(async () => {
         const game = await getLocalGame(hostB, 'Echo Keep');

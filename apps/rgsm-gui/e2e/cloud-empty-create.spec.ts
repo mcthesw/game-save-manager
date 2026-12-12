@@ -67,6 +67,10 @@ test('empty cloud distinguishes a failed create, retries and uploads', async ({
 
     await connectLibrary(session.pageB);
     expect(await getGeneration(session.hostB)).toBe('v2');
+    await session.pageB.getByRole('button', { name: 'Manage on this device' }).click();
+    await expect(session.pageB.getByRole('button', { name: 'Manage on this device' })).toHaveCount(
+      0
+    );
     await openGame(session.pageB);
     await downloadSnapshot(session.pageB, snapshotId);
     expect(existsSync(localArchivePath(seeded.deviceB.appDataDir, snapshotId))).toBe(true);

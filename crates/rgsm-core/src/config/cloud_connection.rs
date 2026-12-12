@@ -68,7 +68,7 @@ impl OwnerStore {
         remote: &SharedLibrary,
     ) -> Result<ConfigurationOwners, OwnerStoreError> {
         let mut owners = self.connection_inputs(library, profile, state)?;
-        let accepted = profile.for_shared_library(remote);
+        let accepted = profile.for_managed_games_in(remote);
         owners.connect_library(
             remote,
             &HashMap::from([(accepted.device.id.clone(), accepted)]),
@@ -101,7 +101,7 @@ impl OwnerStore {
             .pending_game_metadata
             .retain(|id, _| !resolved_ids.contains(id));
         let effective = accepted.with_local_games(&owners.local_state.pending_definitions());
-        let profile = expected_profile.for_updated_library(expected_library, &effective);
+        let profile = expected_profile.for_managed_games_in(&effective);
         owners.accept_library(
             accepted,
             &HashMap::from([(profile.device.id.clone(), profile)]),

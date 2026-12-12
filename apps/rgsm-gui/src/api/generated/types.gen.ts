@@ -246,6 +246,7 @@ export type CloudDeviceProfileView = {
   deletion_incomplete: boolean;
   device_id: string;
   head_count: number;
+  managed_games: Array<string>;
   name: string;
 };
 
@@ -1200,6 +1201,15 @@ export type PreviewSaveUnitResolutionRequest = {
   saveUnit: SaveUnit;
 };
 
+export type ProfileCopyOptions = {
+  additionalGames?: Array<string>;
+  automation?: boolean;
+  feedback?: boolean;
+  hotkeys?: boolean;
+  locations?: boolean;
+  soundFiles?: boolean;
+};
+
 export type ProgressNotice = {
   game_id: string;
   game_name: string;
@@ -1398,6 +1408,7 @@ export type RestoreSnapshotRequest = {
 export type ReuseLocationsRequest = {
   confirmed?: boolean;
   deviceId: string;
+  options?: null | ProfileCopyOptions;
 };
 
 export type ReviewV2GameProgressRequest = {
