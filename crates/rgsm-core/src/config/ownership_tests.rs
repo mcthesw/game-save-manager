@@ -280,6 +280,56 @@ fn normal_save_preserves_shared_snapshot_retention() {
 }
 
 #[test]
+fn adding_and_editing_games_preserves_device_sync_settings() {
+    let (config, windows_id, _) = dual_device_config();
+    let mut owners = ConfigurationOwners::from_legacy(&config, &windows_id);
+    owners.local_state.cloud_namespace_generation = CloudNamespaceGeneration::V2;
+    owners.local_state.cloud_library_id = Some("library".into());
+    let current = owners.device_profiles.get_mut(&windows_id).unwrap();
+    let game = current.games.get_mut("example-game").unwrap();
+    game.sync_mode = SyncMode::Manual;
+    game.snapshot_sync_activation_revision = Some(42);
+    game.snapshot_sync_local_baseline.insert("old-save".into());
+    game.initial_catch_up = super::InitialCatchUpPolicy::DownloadExisting;
+    let expected = game.clone();
+
+    let mut edited = owners.assemble_effective().unwrap();
+    let mut added = edited.games[0].clone();
+    added.name = "Another Game".into();
+    added.storage_key = "another".into();
+    edited.games.push(added);
+    owners.merge_effective(&edited).unwrap();
+
+    let current = owners.device_profiles.get_mut(&windows_id).unwrap();
+    assert_eq!(current.games["example-game"], expected);
+    let other = current.games.get_mut("another").unwrap();
+    assert_eq!(other.sync_mode, SyncMode::CloudBackup);
+    other.sync_mode = SyncMode::MultiDeviceSync;
+    other.live_save_process_name = Some("another.exe".into());
+    other.live_save_snapshot_on_exit = true;
+    let mut expected_other = other.clone();
+
+    let mut edited = owners.assemble_effective().unwrap();
+    edited.games[1].name = "Renamed".into();
+    edited.games[1].auto_backup_limit = Some(5);
+    owners.merge_effective(&edited).unwrap();
+    expected_other.auto_backup_limit = Some(5);
+    let current = &owners.device_profiles[&windows_id];
+    assert_eq!(current.games["example-game"], expected);
+    assert_eq!(current.games["another"], expected_other);
+
+    // A settings window opened before sync was disabled must not re-enable it.
+    let current = owners.device_profiles.get_mut(&windows_id).unwrap();
+    current.games.get_mut("another").unwrap().cloud_sync_enabled = false;
+    expected_other.cloud_sync_enabled = false;
+    owners.merge_effective(&edited).unwrap();
+    assert_eq!(
+        owners.device_profiles[&windows_id].games["another"],
+        expected_other
+    );
+}
+
+#[test]
 fn normal_save_preserves_current_device_management_and_visibility() {
     let (config, windows_id, _) = dual_device_config();
     let mut owners = ConfigurationOwners::from_legacy(&config, &windows_id);

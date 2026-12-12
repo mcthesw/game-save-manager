@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { existsSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import { DEVICE_A_ID, DEVICE_B_ID, STORAGE_KEY } from './support/constants';
+import { DEVICE_A_ID, DEVICE_B_ID, GAME_NAME, STORAGE_KEY } from './support/constants';
 import {
   cloudArchivePath,
   deviceGameSettings,
@@ -17,9 +17,48 @@ import {
   createSnapshotViaApi,
   enableMode,
   latestSnapshotId,
+  openSyncSettings,
 } from './support/gui';
+import { addGameViaApi, getLocalGame, updateGameViaApi } from './support/local-gui';
+import { startLocalSession } from './support/local-session';
 import { createRunRoot } from './support/rgsm-instance';
 import { startDualSession } from './support/session';
+
+test('editing and adding games keeps the selected sync mode after reload', async ({ browser }) => {
+  const runRoot = await createRunRoot('mode-edits');
+  const { deviceA } = await seedEmptyCloudWithLocalGame(runRoot);
+  const session = await startLocalSession(browser, {
+    runRoot,
+    device: deviceA,
+    label: 'mode-edits',
+  });
+  const { page, host } = session;
+  let failed = false;
+  try {
+    await createLibrary(page);
+    const mode = page
+      .locator(`[data-game-id="${STORAGE_KEY}"]`)
+      .getByRole('button', { name: 'Sync mode' });
+    await enableMode(page, host, 'Multi-device Sync', 'Keep in cloud');
+    const game = await getLocalGame(host, GAME_NAME);
+    game.save_paths[0].delete_before_apply = !game.save_paths[0].delete_before_apply;
+    await updateGameViaApi(host, STORAGE_KEY, game);
+    await page.reload();
+    await openSyncSettings(page);
+    await expect(mode).toHaveText('Multi-device Sync');
+
+    await changeGameMode(page, 'Manual');
+    await addGameViaApi(host, 'Glass Harbor', [{ type: 'File', path: deviceA.savePath }]);
+    await page.reload();
+    await openSyncSettings(page);
+    await expect(mode).toHaveText('Manual');
+  } catch (error) {
+    failed = true;
+    throw error;
+  } finally {
+    await session.close(failed);
+  }
+});
 
 test('sync modes and enable catch-up', async ({ browser }) => {
   const runRoot = await createRunRoot('modes');
