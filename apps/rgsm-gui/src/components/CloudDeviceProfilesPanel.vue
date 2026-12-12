@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { Copy, RefreshCw, Trash2 } from '@lucide/vue';
 
-import { commands, type CloudDeviceProfileView } from '../api/commands';
+import { commands, type CloudDeviceProfileView, type SyncMode } from '../api/commands';
 import { $t } from '../i18n';
 import { notifyError, notifySuccess } from '../composables/useActivityCenter';
-import { KAlert, KButton, KTag, KDialog, KCheckbox } from '../ui/kit';
+import { KAlert, KButton, KTag, KDialog, KCheckbox, KSelect } from '../ui/kit';
 import { useConfig } from '../composables/useConfig';
 import {
   clearCloudLibrary,
@@ -23,7 +23,14 @@ const source = ref<CloudDeviceProfileView>();
 const { config, deviceGameStatuses } = useConfig();
 const open = ref(false);
 const groups = ['locations', 'automation', 'hotkeys', 'feedback', 'soundFiles'] as const;
+const modes = computed(() => [
+  { value: 'off', label: $t('sync_settings.overview.status_disabled') },
+  { value: 'manual', label: $t('sync_settings.overview.mode_manual') },
+  { value: 'cloud_backup', label: $t('sync_settings.overview.mode_snapshot') },
+  { value: 'multi_device_sync', label: $t('sync_settings.overview.mode_live') },
+]);
 const defaults = () => ({
+  additionalMode: 'cloud_backup' as SyncMode | 'off',
   locations: false,
   automation: false,
   hotkeys: false,
@@ -58,7 +65,12 @@ async function reuse() {
   if (!profile || reusing.value) return;
   reusing.value = profile.device_id;
   try {
-    const result = await commands.reuseCloudDeviceLocations(profile.device_id, options.value);
+    const { additionalMode, ...selection } = options.value;
+    const result = await commands.reuseCloudDeviceLocations(profile.device_id, {
+      ...selection,
+      additionalMode:
+        selection.additionalGames.length && additionalMode !== 'off' ? additionalMode : null,
+    });
     if (result.status === 'error') {
       notifyError($t('cloud_join.reuse.save_failed'), result.error);
       return;
@@ -220,6 +232,17 @@ async function remove(profile: CloudDeviceProfileView) {
               @update:model-value="toggle(game.storage_key!)"
               ><span class="break-all">{{ game.name }}</span></KCheckbox
             >
+          </div>
+          <div
+            v-if="options.additionalGames.length"
+            class="flex flex-wrap items-center justify-between gap-2"
+          >
+            <span class="text-sm">{{ $t('cloud_join.reuse.mode') }}</span>
+            <KSelect
+              v-model="options.additionalMode"
+              :aria-label="$t('cloud_join.reuse.mode')"
+              :options="modes"
+            />
           </div>
         </template>
       </div>

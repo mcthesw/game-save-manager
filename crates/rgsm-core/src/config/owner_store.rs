@@ -255,6 +255,7 @@ impl OwnerStore {
         &self,
         expected: &DeviceProfile,
         accepted: &DeviceProfile,
+        additional_mode: Option<super::SyncMode>,
     ) -> Result<(), OwnerStoreError> {
         let mut owners = self.load()?;
         let current_device_id = owners.local_state.current_device_id.clone();
@@ -272,6 +273,24 @@ impl OwnerStore {
             .local_state
             .pending_policy
             .retain(|id, _| accepted.games.contains_key(id));
+        if let Some(mode) = additional_mode {
+            for id in accepted
+                .games
+                .keys()
+                .filter(|id| !expected.games.contains_key(*id))
+            {
+                owners
+                    .local_state
+                    .pending_policy
+                    .entry(id.clone())
+                    .or_default()
+                    .enable = Some(super::EnableRequest {
+                    mode,
+                    catch_up: super::InitialCatchUpPolicy::KeepRemote,
+                    process: None,
+                });
+            }
+        }
         owners
             .device_profiles
             .insert(current_device_id, accepted.clone());
@@ -1069,13 +1088,15 @@ mod tests {
         accepted.device.name = "Synchronized profile".into();
 
         assert!(matches!(
-            store.replace_current_profile(&expected, &accepted),
+            store.replace_current_profile(&expected, &accepted, None),
             Err(OwnerStoreError::ProfileInputsChanged)
         ));
         store
             .activate_v2(&owners.shared_library, &expected, LIBRARY_ID)
             .unwrap();
-        store.replace_current_profile(&expected, &accepted).unwrap();
+        store
+            .replace_current_profile(&expected, &accepted, None)
+            .unwrap();
         assert_eq!(
             store.load().unwrap().device_profiles[get_current_device_id()]
                 .device
@@ -1083,7 +1104,7 @@ mod tests {
             "Synchronized profile"
         );
         assert!(matches!(
-            store.replace_current_profile(&expected, &accepted),
+            store.replace_current_profile(&expected, &accepted, None),
             Err(OwnerStoreError::ProfileInputsChanged)
         ));
     }

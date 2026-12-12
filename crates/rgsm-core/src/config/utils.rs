@@ -291,10 +291,18 @@ pub(crate) fn replace_current_device_profile(
     expected: &DeviceProfile,
     accepted: &DeviceProfile,
 ) -> Result<(), ConfigError> {
+    replace_profile_with_enrollment(expected, accepted, None)
+}
+
+pub(crate) fn replace_profile_with_enrollment(
+    expected: &DeviceProfile,
+    accepted: &DeviceProfile,
+    additional_mode: Option<super::SyncMode>,
+) -> Result<(), ConfigError> {
     let _guard = CONFIG_STORE_LOCK
         .lock()
         .map_err(|_| ConfigError::StoreLockPoisoned)?;
-    OwnerStore::runtime().replace_current_profile(expected, accepted)?;
+    OwnerStore::runtime().replace_current_profile(expected, accepted, additional_mode)?;
     Ok(())
 }
 
