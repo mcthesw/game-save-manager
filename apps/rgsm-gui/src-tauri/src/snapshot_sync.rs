@@ -5,7 +5,7 @@ use tauri::{AppHandle, Manager};
 use tokio::time::{Instant, MissedTickBehavior};
 use tokio_util::sync::CancellationToken;
 
-use crate::cloud_operation::CloudOperationState;
+use crate::cloud_operation::{Changes, CloudOperationState};
 
 const CONTROL_POLL_INTERVAL: Duration = Duration::from_secs(15);
 const MAX_FAILURE_BACKOFF: Duration = Duration::from_secs(30 * 60);
@@ -82,7 +82,7 @@ async fn run(app: AppHandle, state: CloudOperationState) {
                     warn!("Snapshot download recovery failed: {error}");
                 }
                 before.reload_if_changed(app).await;
-                run_reconciliation(app, &cancellation, false).await
+                run_reconciliation(app, &cancellation, false, None).await
             })
             .await;
         })
@@ -96,13 +96,18 @@ async fn run(app: AppHandle, state: CloudOperationState) {
     control_tick.tick().await;
     loop {
         tokio::select! {
-            _ = state.requested() => pending = true,
+            _ = state.requested() => {
+                // Fixed short window bounds delay even when edits never stop.
+                if !pending { tokio::time::sleep(Duration::from_secs(1)).await; }
+                pending=true;
+            },
             _ = control_tick.tick() => {}
         }
         let poll_minutes = match rgsm_core::services::v2_snapshot_sync_poll_minutes() {
             Ok(Some(minutes)) => minutes,
             Ok(None) => {
                 last_run = Instant::now();
+                state.take_changes();
                 pending = false;
                 continue;
             }
@@ -126,13 +131,21 @@ async fn run(app: AppHandle, state: CloudOperationState) {
         ) {
             continue;
         }
-        let requested = pending;
+        let changes = state.take_changes();
+        let due = last_run.elapsed() >= poll_interval;
+        if changes.is_empty() && !due {
+            pending = false;
+            continue;
+        }
+        let targeted = !due && !changes.full;
+        let requested = !changes.is_empty();
         let succeeded = state
             .run_sync(|cancellation| async move {
                 let Some(_operation) = operations.begin() else {
                     return true;
                 };
-                run_reconciliation(app, &cancellation, !requested).await
+                run_reconciliation(app, &cancellation, !requested, targeted.then_some(&changes))
+                    .await
             })
             .await
             .unwrap_or(true);
@@ -141,7 +154,9 @@ async fn run(app: AppHandle, state: CloudOperationState) {
         } else {
             failures.saturating_add(1)
         };
-        last_run = Instant::now();
+        if !targeted {
+            last_run = Instant::now();
+        }
         pending = false;
     }
 }
@@ -169,14 +184,14 @@ fn should_reconcile(
 /// monitor, hotkeys and the tray keep their own copies of those games, so they
 /// must be refreshed whenever the stored configuration actually changed, even
 /// if reconciliation failed half-way.
-struct ConfigFingerprint(Option<String>);
+struct ConfigFingerprint(Option<serde_json::Value>);
 
 impl ConfigFingerprint {
     fn capture() -> Self {
         Self(
             rgsm_core::config::get_config()
                 .ok()
-                .and_then(|config| serde_json::to_string(&config).ok()),
+                .and_then(|config| serde_json::to_value(&config).ok()),
         )
     }
 
@@ -202,17 +217,36 @@ impl ConfigFingerprint {
 }
 
 /// `true` when the round succeeded or was skipped as unnecessary.
-async fn run_reconciliation(app: &AppHandle, cancellation: &CancellationToken, poll: bool) -> bool {
+async fn run_reconciliation(
+    app: &AppHandle,
+    cancellation: &CancellationToken,
+    poll: bool,
+    changes: Option<&Changes>,
+) -> bool {
     let before = ConfigFingerprint::capture();
-    let succeeded =
-        rgsm_core::cloud_sync::v2::with_read_round(reconcile_once(app, cancellation, poll)).await;
+    let succeeded = rgsm_core::cloud_sync::v2::with_read_round(reconcile_once(
+        app,
+        cancellation,
+        poll,
+        changes,
+    ))
+    .await;
     before.reload_if_changed(app).await;
     succeeded
 }
 
-async fn reconcile_once(app: &AppHandle, cancellation: &CancellationToken, poll: bool) -> bool {
+async fn reconcile_once(
+    app: &AppHandle,
+    cancellation: &CancellationToken,
+    poll: bool,
+    changes: Option<&Changes>,
+) -> bool {
     let round = Box::pin(async {
-        if poll {
+        if let Some(changes) = changes {
+            rgsm_core::services::sync_changed_games(cancellation, &changes.games)
+                .await
+                .map(Some)
+        } else if poll {
             rgsm_core::services::run_v2_snapshot_sync_if_changed(cancellation).await
         } else {
             rgsm_core::services::run_v2_snapshot_sync_once(cancellation)
@@ -261,6 +295,38 @@ async fn reconcile_once(app: &AppHandle, cancellation: &CancellationToken, poll:
         warn!("Cloud library state refresh failed: {error}");
     }
     true
+}
+
+/// Give an in-flight pass (or the changes still in its coalescing window)
+/// a bounded opportunity to finish. Startup discovers any unfinished work.
+pub async fn flush_on_exit(state: CloudOperationState) {
+    let _ = tokio::time::timeout(
+        Duration::from_secs(3),
+        state.run_sync(|token| {
+            let state = state.clone();
+            async move {
+                let edits = state.take_changes();
+                if edits.is_empty()
+                    || rgsm_core::cloud_sync::rate_limit::rate_limit_remaining().is_some()
+                    || !matches!(
+                        rgsm_core::services::v2_snapshot_sync_poll_minutes(),
+                        Ok(Some(_))
+                    )
+                {
+                    return;
+                }
+                let result = if edits.full {
+                    rgsm_core::services::run_v2_snapshot_sync_once(&token).await
+                } else {
+                    rgsm_core::services::sync_changed_games(&token, &edits.games).await
+                };
+                if let Err(error) = result {
+                    warn!("Sync deferred until next startup: {error}");
+                }
+            }
+        }),
+    )
+    .await;
 }
 
 #[cfg(test)]

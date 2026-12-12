@@ -1,5 +1,5 @@
-use std::collections::BTreeMap;
 use std::collections::hash_map::DefaultHasher;
+use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
@@ -40,7 +40,7 @@ struct SnapshotSyncRuntime {
 }
 
 pub fn build_v2_snapshot_sync_hook(
-    request: Arc<dyn Fn() + Send + Sync>,
+    request: Arc<dyn Fn(&str) + Send + Sync>,
 ) -> Result<Option<V2SnapshotSyncHook>, SnapshotSyncServiceError> {
     let (_, _, state) = cloud_bootstrap_inputs()?;
     Ok(
@@ -77,7 +77,7 @@ async fn run_round(
         {
             return Ok(None);
         }
-        match run_full_round(cancellation).await {
+        match run_full_round(cancellation, None).await {
             Ok(outcome) => {
                 if let Some(probe) = probe {
                     probe.record().await;
@@ -93,8 +93,19 @@ async fn run_round(
     .await
 }
 
+/// A local change must not issue per-game requests for unrelated games.
+/// This pass never advances the full-library polling checkpoint.
+pub async fn sync_changed_games(
+    cancellation: &CancellationToken,
+    games: &BTreeSet<String>,
+) -> Result<SnapshotReconciliationOutcome, SnapshotSyncServiceError> {
+    forget_last_round();
+    with_read_round(run_full_round(cancellation, Some(games))).await
+}
+
 async fn run_full_round(
     cancellation: &CancellationToken,
+    changed: Option<&BTreeSet<String>>,
 ) -> Result<SnapshotReconciliationOutcome, SnapshotSyncServiceError> {
     super::game_deletion::converge_local_deleted_games().await?;
     super::cloud_library_metadata::refresh_shared_library().await?;
@@ -112,6 +123,7 @@ async fn run_full_round(
     let games = runtime
         .targets
         .keys()
+        .filter(|id| changed.is_none_or(|games| games.contains(*id)))
         .map(|game_id| {
             let name = runtime
                 .game_names
@@ -251,10 +263,12 @@ async fn resume_pending_downloads(
 }
 
 pub fn v2_snapshot_sync_poll_minutes() -> Result<Option<u64>, SnapshotSyncServiceError> {
-    let (_, profile, local_state) = cloud_bootstrap_inputs()?;
+    let (_, _, local_state) = cloud_bootstrap_inputs()?;
     if local_state.cloud_namespace_generation != CloudNamespaceGeneration::V2
-        || (!profile.games.values().any(|game| game.cloud_sync_enabled)
-            && local_state.pending_game_metadata.is_empty())
+        || matches!(
+            local_state.cloud_settings.backend,
+            crate::cloud_sync::Backend::Disabled
+        )
     {
         return Ok(None);
     }
@@ -304,7 +318,10 @@ pub(super) fn local_fingerprint() -> Option<u64> {
     format!("{:?}", state.pending_game_metadata).hash(&mut hasher);
     format!("{:?}", runtime.targets).hash(&mut hasher);
     format!("{:?}", runtime.game_names).hash(&mut hasher);
-    format!("{:?}", runtime.config.games).hash(&mut hasher);
+    serde_json::to_value(&runtime.config.games)
+        .ok()?
+        .to_string()
+        .hash(&mut hasher);
     for game_id in runtime.targets.keys() {
         let Some(game) = runtime
             .config
@@ -315,7 +332,10 @@ pub(super) fn local_fingerprint() -> Option<u64> {
             continue;
         };
         match game.get_game_snapshots_info() {
-            Ok(snapshots) => format!("{snapshots:?}").hash(&mut hasher),
+            Ok(snapshots) => serde_json::to_value(&snapshots)
+                .ok()?
+                .to_string()
+                .hash(&mut hasher),
             Err(error) => format!("{error:?}").hash(&mut hasher),
         }
     }

@@ -226,13 +226,16 @@ pub fn run() -> anyhow::Result<()> {
 
         sound::setup(app).expect("Cannot setup sound manager");
         // 处理快捷备份，包括托盘、定时、快捷键
-        quick_actions::setup(app, !http_host_only).expect("Cannot setup quick actions");
+        if let Err(error) = quick_actions::setup(app, !http_host_only) {
+            warn!("Quick actions unavailable: {error:#}");
+        }
         Ok(())
     });
 
     // 处理退出到托盘（关闭窗口不退出）
     info!(target: "rgsm::main", "App has started.");
 
+    let mut exiting = false;
     let exit_code = app
         .build(tauri::generate_context!())
         .expect("Cannot build tauri app")
@@ -247,6 +250,18 @@ pub fn run() -> anyhow::Result<()> {
                 // stays alive until the test harness explicitly terminates it.
                 if should_prevent_exit(http_host_only, exit_to_tray_enabled(), code) {
                     api.prevent_exit();
+                } else if !http_host_only && !exiting {
+                    exiting = true;
+                    api.prevent_exit();
+                    let app = handle.clone();
+                    let state = app
+                        .state::<cloud_operation::CloudOperationState>()
+                        .inner()
+                        .clone();
+                    tauri::async_runtime::spawn(async move {
+                        snapshot_sync::flush_on_exit(state).await;
+                        app.exit(code.unwrap_or(0));
+                    });
                 }
             }
         });
