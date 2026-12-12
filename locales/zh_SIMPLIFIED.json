@@ -1230,6 +1230,7 @@
         "cloud_access_denied": "云存储拒绝了访问。请在云同步中检查账号、密钥和权限。",
         "cloud_settings_invalid": "云存储设置无效，请在云同步中检查。",
         "cloud_library_damaged": "云库不完整或已损坏。请打开云同步并选择“从此设备重建”。",
+        "device_resources_changed": "编辑期间本机路径已更改，请重新加载设置后再试。",
         "cloud_library_changed": "云库已在另一台设备上更改，请刷新后重试。",
         "cloud_reconnect_required": "此设备需要重新连接云库。请打开云同步并选择“重新连接此设备”。",
         "cloud_snapshot_history_differs": "快照 %{id} 在本机和云库里的来历不一致，为避免覆盖已停止处理，没有改动任何数据。如果要保留云库里的这份，请先在本机删除该快照，再重新下载。",

@@ -1,5 +1,5 @@
 import { isEqual } from 'lodash-unified';
-import type { Config, ConfigEdits, Game, LocationEdit } from '../api/generated/types.gen';
+import type { Config, ConfigEdits, Device, Game, LocationEdit } from '../api/generated/types.gen';
 
 function fields(before: object = {}, after: object = {}) {
   return Object.fromEntries(
@@ -9,6 +9,31 @@ function fields(before: object = {}, after: object = {}) {
 
 function gameOrder(games: Game[]) {
   return games.map((game) => game.storage_key || game.name);
+}
+
+function deviceEdit(device: Device, previous?: Device) {
+  const variables = Object.fromEntries(
+    Object.entries(device.path_variables ?? {}).filter(
+      ([key, value]) => value !== previous?.path_variables?.[key]
+    )
+  );
+  const removed_variables = Object.keys(previous?.path_variables ?? {}).filter(
+    (key) => device.path_variables?.[key] === undefined
+  );
+  return {
+    id: device.id,
+    ...(device.name !== previous?.name ? { name: device.name } : {}),
+    ...(Object.keys(variables).length ? { variables } : {}),
+    ...(removed_variables.length ? { removed_variables } : {}),
+    ...(!isEqual(previous?.resources ?? [], device.resources ?? []) ||
+    device.next_resource_id !== previous?.next_resource_id
+      ? {
+          resources: device.resources ?? [],
+          previous_resources: previous?.resources ?? [],
+          next_resource_id: device.next_resource_id,
+        }
+      : {}),
+  };
 }
 
 export function configEdits(before: Config, after: Config): ConfigEdits {
@@ -47,9 +72,9 @@ export function configEdits(before: Config, after: Config): ConfigEdits {
     quick_action,
     locations,
     bindings,
-    devices: Object.values(after.devices ?? {}).filter(
-      (device) => !isEqual(device, before.devices?.[device.id])
-    ),
+    devices: Object.values(after.devices ?? {})
+      .filter((device) => !isEqual(device, before.devices?.[device.id]))
+      .map((device) => deviceEdit(device, before.devices?.[device.id])),
     removed_devices: Object.keys(before.devices ?? {}).filter((id) => !after.devices?.[id]),
     ...(!isEqual(before.favorites, after.favorites) ? { favorites: after.favorites ?? [] } : {}),
     ...(!isEqual(gameOrder(before.games), order) ? { order } : {}),
