@@ -125,17 +125,23 @@ impl<T: CloudLibraryTransport> CloudLibraryJoin<T> {
 
         for _ in 0..self.max_attempts {
             let (descriptor, latest) = self.load_supported().await?;
-            let accepted = apply_decisions(local, latest, decisions)?;
+            let accepted = apply_decisions(local, latest.clone(), decisions)?;
             let expected = serde_json::to_vec_pretty(&accepted)?;
             if decisions
                 .iter()
                 .any(|decision| decision.action != JoinGameAction::KeepCloud)
             {
-                self.transport.write(SHARED_LIBRARY_PATH, &expected).await?;
-                if self.transport.read(SHARED_LIBRARY_PATH).await?.as_deref()
-                    != Some(expected.as_slice())
-                {
-                    continue;
+                if let Some(operator) = self.transport.shared_operator() {
+                    super::SharedLibraryRepository::new(operator.clone(), self.max_attempts)
+                        .compare_replace(&latest, &accepted)
+                        .await?;
+                } else {
+                    self.transport.write(SHARED_LIBRARY_PATH, &expected).await?;
+                    if self.transport.read(SHARED_LIBRARY_PATH).await?.as_deref()
+                        != Some(expected.as_slice())
+                    {
+                        continue;
+                    }
                 }
             }
 
@@ -344,6 +350,8 @@ fn apply_decisions(
 
 #[derive(Debug, Error)]
 pub enum CloudLibraryJoinError {
+    #[error(transparent)]
+    SharedWrite(#[from] super::SharedLibraryRepositoryError),
     #[error(transparent)]
     Namespace(#[from] CloudNamespaceError),
     #[error(transparent)]

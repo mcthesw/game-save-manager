@@ -4,7 +4,7 @@ use thiserror::Error;
 use tokio::sync::Mutex;
 
 use super::metadata_read::read_complete_json;
-use super::read_round::{cached_read, invalidate};
+use super::read_round::{cached_read, invalidate, remember};
 use super::{
     DeletionRegistryError, DeletionRegistryRepository, ManifestTransport, OpenDalManifestTransport,
     SHARED_LIBRARY_PATH,
@@ -64,7 +64,7 @@ impl<T: ManifestTransport> SharedLibraryRepository<T> {
 
     /// Compare-and-replace one complete Shared Library. A changed remote value
     /// fails closed instead of merging or overwriting unrelated Game
-    /// definitions. A successful provider write is trusted without a read-back.
+    /// definitions. Trust successful writes and cache them for this round.
     pub async fn compare_replace(
         &self,
         expected: &SharedLibrary,
@@ -73,6 +73,38 @@ impl<T: ManifestTransport> SharedLibraryRepository<T> {
         expected.validate()?;
         accepted.validate()?;
         let _guard = self.writer_lock.lock().await;
+        let operator = self.deletion_operator.as_ref();
+        let _lock = if let Some(op) = operator.filter(|op| op.info().scheme() == "fs") {
+            let path = std::path::PathBuf::from(op.info().root())
+                .join("v2")
+                .join("shared-library.lock");
+            let file = std::fs::OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(false)
+                .open(path)
+                .map_err(SharedLibraryRepositoryError::Lock)?;
+            file.try_lock()
+                .map_err(|_| SharedLibraryRepositoryError::Stale)?;
+            Some(file)
+        } else {
+            None
+        };
+        let conditional = self
+            .deletion_operator
+            .as_ref()
+            .filter(|op| op.info().native_capability().write_with_if_match);
+        let version = if let Some(op) = conditional {
+            let stat = op.stat(SHARED_LIBRARY_PATH).await?;
+            Some((
+                op,
+                stat.etag()
+                    .ok_or(SharedLibraryRepositoryError::Stale)?
+                    .to_owned(),
+            ))
+        } else {
+            None
+        };
         let current = self.load_fresh().await?;
         if current == *accepted {
             return Ok(current);
@@ -81,14 +113,27 @@ impl<T: ManifestTransport> SharedLibraryRepository<T> {
             return Err(SharedLibraryRepositoryError::Stale);
         }
         self.reject_deleted_game_changes(&current, accepted).await?;
-        let written = self
-            .transport
-            .write(&serde_json::to_vec_pretty(accepted)?)
-            .await;
+        let bytes = serde_json::to_vec_pretty(accepted)?;
+        let written = if let Some((op, tag)) = version {
+            op.write_with(SHARED_LIBRARY_PATH, bytes.clone())
+                .if_match(&tag)
+                .await
+                .map(|_| ())
+        } else {
+            self.transport.write(&bytes).await
+        };
         if let Some(key) = self.transport.cache_key() {
-            invalidate(key);
+            match written {
+                Ok(()) => remember(key, bytes),
+                Err(_) => invalidate(key),
+            }
         }
-        written?;
+        if let Err(error) = written {
+            if error.kind() == opendal::ErrorKind::ConditionNotMatch {
+                return Err(SharedLibraryRepositoryError::Stale);
+            }
+            return Err(error.into());
+        }
         Ok(accepted.clone())
     }
 
@@ -128,6 +173,8 @@ impl<T: ManifestTransport> SharedLibraryRepository<T> {
 
 #[derive(Debug, Error)]
 pub enum SharedLibraryRepositoryError {
+    #[error("{}", rust_i18n::t!("error.cloud_library_changed"))]
+    Lock(#[source] std::io::Error),
     #[error("{}", rust_i18n::t!("error.cloud_library_damaged"))]
     Missing,
     #[error("{}", rust_i18n::t!("error.cloud_library_changed"))]
@@ -155,22 +202,20 @@ mod tests {
 
     struct FakeTransport {
         bytes: StdMutex<Option<Vec<u8>>>,
-        hide_writes: StdMutex<usize>,
+        reads: StdMutex<usize>,
+        writes: StdMutex<usize>,
     }
 
     #[async_trait]
     impl ManifestTransport for FakeTransport {
         async fn read(&self) -> Result<Option<Vec<u8>>, opendal::Error> {
+            *self.reads.lock().unwrap() += 1;
             Ok(self.bytes.lock().unwrap().clone())
         }
 
         async fn write(&self, bytes: &[u8]) -> Result<(), opendal::Error> {
-            let mut hidden = self.hide_writes.lock().unwrap();
-            if *hidden > 0 {
-                *hidden -= 1;
-            } else {
-                *self.bytes.lock().unwrap() = Some(bytes.to_vec());
-            }
+            *self.writes.lock().unwrap() += 1;
+            *self.bytes.lock().unwrap() = Some(bytes.to_vec());
             Ok(())
         }
     }
@@ -195,23 +240,23 @@ mod tests {
 
     fn repository(
         initial: &SharedLibrary,
-        hide_writes: usize,
         attempts: usize,
     ) -> SharedLibraryRepository<FakeTransport> {
         SharedLibraryRepository::with_transport(
             FakeTransport {
                 bytes: StdMutex::new(Some(serde_json::to_vec_pretty(initial).unwrap())),
-                hide_writes: StdMutex::new(hide_writes),
+                reads: StdMutex::default(),
+                writes: StdMutex::default(),
             },
             attempts,
         )
     }
 
     #[tokio::test]
-    async fn compare_replace_retries_provider_visibility() {
+    async fn successful_publication_reads_once_before_writing_and_never_reads_back() {
         let expected = library(None);
         let accepted = library(Some(3));
-        let repository = repository(&expected, 1, 3);
+        let repository = repository(&expected, 3);
 
         assert_eq!(
             repository
@@ -220,6 +265,8 @@ mod tests {
                 .unwrap(),
             accepted
         );
+        assert_eq!(*repository.transport.writes.lock().unwrap(), 1);
+        assert_eq!(*repository.transport.reads.lock().unwrap(), 1);
     }
 
     #[tokio::test]
@@ -252,10 +299,42 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn independent_writers_cannot_both_replace_the_same_file_version() {
+        let root = temp_dir::TempDir::new().unwrap();
+        let operator = opendal::Operator::new(
+            opendal::services::Fs::default().root(root.path().to_string_lossy().as_ref()),
+        )
+        .unwrap()
+        .finish();
+        let base = library(None);
+        operator
+            .write(SHARED_LIBRARY_PATH, serde_json::to_vec(&base).unwrap())
+            .await
+            .unwrap();
+        operator
+            .write(
+                super::super::DELETION_REGISTRY_PATH,
+                serde_json::to_vec(&super::super::DeletionRegistry::default()).unwrap(),
+            )
+            .await
+            .unwrap();
+        let a = SharedLibraryRepository::new(operator.clone(), 1);
+        let b = SharedLibraryRepository::new(operator, 1);
+        let left = library(Some(2));
+        let right = library(Some(4));
+        let (first, second) = tokio::join!(
+            a.compare_replace(&base, &left),
+            b.compare_replace(&base, &right)
+        );
+        assert_ne!(first.is_ok(), second.is_ok(), "{first:?} / {second:?}");
+        assert_eq!(a.load_fresh().await.unwrap(), first.or(second).unwrap());
+    }
+
+    #[tokio::test]
     async fn compare_replace_never_overwrites_a_changed_library() {
         let expected = library(None);
         let changed = library(Some(5));
-        let repository = repository(&changed, 0, 3);
+        let repository = repository(&changed, 3);
 
         assert!(matches!(
             repository
