@@ -278,9 +278,7 @@ pub async fn add_game(
         .save_game_edit(None, &game, &device_variables, HookSource::UserManual)
         .await
         .map_err(|e| e.to_string())?;
-    app_handle
-        .state::<crate::cloud_operation::CloudOperationState>()
-        .request_sync();
+
     Ok(saved)
 }
 
@@ -304,9 +302,6 @@ pub async fn update_game(
             e.to_string()
         })?;
 
-    app_handle
-        .state::<crate::cloud_operation::CloudOperationState>()
-        .request_sync();
     info!(target:"rgsm::commands", "Successfully updated game: {:?}", game.name);
     Ok(())
 }

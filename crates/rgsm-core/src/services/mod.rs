@@ -57,7 +57,8 @@ pub use retention::SnapshotRetentionOutcome;
 pub use snapshot_sync::{
     DEFAULT_SNAPSHOT_SYNC_POLL_MINUTES, LiveSaveSyncTarget, SnapshotSyncServiceError,
     build_v2_snapshot_sync_hook, resume_v2_snapshot_sync, run_v2_snapshot_sync_if_changed,
-    run_v2_snapshot_sync_once, v2_live_save_sync_targets, v2_snapshot_sync_poll_minutes,
+    run_v2_snapshot_sync_once, sync_changed_games, v2_live_save_sync_targets,
+    v2_snapshot_sync_poll_minutes,
 };
 pub use sync::{
     CloudLibraryCutoverOutcome, CloudLibraryJoinOutcome, CloudLibraryServiceError,

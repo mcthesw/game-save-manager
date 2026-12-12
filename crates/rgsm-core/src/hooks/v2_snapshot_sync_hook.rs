@@ -14,17 +14,17 @@ pub struct SnapshotSyncTarget {
 
 /// Application-supplied wakeup only: no network I/O belongs in a local operation hook.
 pub struct V2SnapshotSyncHook {
-    request: Arc<dyn Fn() + Send + Sync>,
+    request: Arc<dyn Fn(&str) + Send + Sync>,
 }
 
 impl V2SnapshotSyncHook {
-    pub(crate) fn new(request: Arc<dyn Fn() + Send + Sync>) -> Self {
+    pub(crate) fn new(request: Arc<dyn Fn(&str) + Send + Sync>) -> Self {
         Self { request }
     }
 
     fn changed(&self, source: &HookSource, game: &crate::backup::Game) {
         if *source != HookSource::CloudSync && game.cloud_sync_enabled {
-            (self.request)();
+            (self.request)(&game.storage_key);
         }
     }
 }
@@ -36,6 +36,18 @@ impl LifecycleHook for V2SnapshotSyncHook {
     }
     fn priority(&self) -> u32 {
         50
+    }
+    async fn on_game_added(&self, ctx: &super::GameAddedCtx) -> Result<()> {
+        if ctx.source != HookSource::CloudSync {
+            (self.request)(&ctx.game.storage_key);
+        }
+        Ok(())
+    }
+    async fn on_game_updated(&self, ctx: &super::GameUpdatedCtx) -> Result<()> {
+        if ctx.source != HookSource::CloudSync {
+            (self.request)(&ctx.game.storage_key);
+        }
+        Ok(())
     }
     async fn on_snapshot_committed(&self, ctx: &SnapshotCreatedCtx) -> Result<()> {
         self.changed(&ctx.source, &ctx.game);
@@ -56,7 +68,7 @@ mod tests {
     fn local_changes_only_signal_and_cloud_changes_do_not_loop() {
         let requests = Arc::new(AtomicUsize::new(0));
         let recorder = requests.clone();
-        let hook = V2SnapshotSyncHook::new(Arc::new(move || {
+        let hook = V2SnapshotSyncHook::new(Arc::new(move |_| {
             recorder.fetch_add(1, Ordering::SeqCst);
         }));
         let mut game: crate::backup::Game = serde_json::from_value(

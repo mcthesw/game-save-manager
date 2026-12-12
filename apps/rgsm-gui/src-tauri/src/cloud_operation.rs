@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::future::Future;
 use std::sync::Arc;
 
@@ -6,10 +7,21 @@ use tauri::{AppHandle, Manager};
 use tokio::sync::{Mutex, Notify};
 use tokio_util::sync::CancellationToken;
 
+#[derive(Default, Debug, PartialEq)]
+pub struct Changes {
+    pub full: bool,
+    pub games: BTreeSet<String>,
+}
+impl Changes {
+    pub fn is_empty(&self) -> bool {
+        !self.full && self.games.is_empty()
+    }
+}
 #[derive(Clone, Default)]
 pub struct CloudOperationState {
     operation_lock: Arc<Mutex<()>>,
     wakeup: Arc<Notify>,
+    changes: Arc<std::sync::Mutex<Changes>>,
     sync_cancellation: Arc<std::sync::Mutex<CancellationToken>>,
 }
 
@@ -40,7 +52,17 @@ impl CloudOperationState {
     }
 
     /// A Notify permit coalesces requests and retains one wakeup during an active pass.
+    pub fn request_game(&self, id: &str) {
+        self.changes.lock().unwrap().games.insert(id.to_owned());
+        self.wakeup.notify_one();
+    }
+
+    pub fn take_changes(&self) -> Changes {
+        std::mem::take(&mut *self.changes.lock().unwrap())
+    }
+
     pub fn request_sync(&self) {
+        self.changes.lock().unwrap().full = true;
         self.wakeup.notify_one();
     }
 
@@ -97,6 +119,21 @@ mod tests {
     use tokio::sync::oneshot;
 
     use super::*;
+
+    #[test]
+    fn pending_games_coalesce_and_do_not_consume_later_edits() {
+        let state = CloudOperationState::default();
+        for id in ["a", "a", "b"] {
+            state.request_game(id);
+        }
+        assert_eq!(
+            state.take_changes().games,
+            BTreeSet::from(["a".into(), "b".into()])
+        );
+        state.request_game("a");
+        assert_eq!(state.take_changes().games, BTreeSet::from(["a".into()]));
+        assert!(state.take_changes().is_empty());
+    }
 
     #[tokio::test]
     async fn requests_coalesce_and_survive_an_active_pass() {
