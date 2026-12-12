@@ -13,6 +13,6 @@ pub(crate) fn edit_config<T>(
     let result = edit(&mut next)?;
     next.normalize_local_fields();
     super::backup::rotate_config_backups(&previous);
-    OwnerStore::runtime().merge_effective(&next)?;
+    let next = OwnerStore::runtime().merge_effective(&next)?;
     Ok((result, next))
 }

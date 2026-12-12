@@ -1,4 +1,3 @@
-use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex as StdMutex};
@@ -6,7 +5,6 @@ use std::sync::{LazyLock, Mutex as StdMutex};
 use tokio::sync::{Mutex as TokioMutex, MutexGuard};
 
 use crate::app_dirs::resolve_app_path;
-use crate::backup::Game;
 use crate::config::owner_store::OwnerStore;
 use crate::config::{
     CloudNamespaceGeneration, Config, DeviceProfile, LocalState, SharedGame, SharedLibrary, backup,
@@ -368,76 +366,42 @@ pub fn set_config_local(config: &Config) -> Result<(), ConfigError> {
     merge_config_unlocked(config)
 }
 
-/// Save a whole Config submitted by a settings-style caller without letting it
-/// redefine Games of a connected Cloud Library.
-///
-/// The submitted copy can be older than the stored one, and an accepted stale
-/// definition would be published as a local edit. Game definitions change only
-/// through the Game commands; this keeps the stored definition of any Game whose
-/// submitted definition differs and still takes per-Device fields and settings.
+/// Compatibility endpoint for older clients. Never infer game creation or
+/// deletion from the settings form, including before a cloud connection.
 pub fn set_config_keeping_definitions(config: &Config) -> Result<(), ConfigError> {
     let _guard = CONFIG_STORE_LOCK
         .lock()
         .map_err(|_| ConfigError::StoreLockPoisoned)?;
+    let mut merged = get_config_unlocked()?;
     let store = OwnerStore::runtime();
-    if !store.has_authoritative_state() {
-        return merge_config_unlocked(config);
-    }
-    let owners = store.load()?;
-    let connected = owners
-        .shared_library
-        .games
-        .iter()
-        .map(|game| game.storage_key.as_str())
-        .filter(|id| {
-            owners
-                .local_state
-                .is_cloud_library_game(&owners.shared_library, id)
-        })
-        .collect::<HashSet<_>>();
-    if connected.is_empty() {
-        return merge_config_unlocked(config);
-    }
-    let mut merged = config.clone();
-    let stored = owners
-        .assemble_effective()
-        .map_err(crate::config::OwnerStoreError::from)?;
-    merged.games = keep_stored_definitions(&stored.games, &config.games, &connected);
-    merge_config_unlocked(&merged)
-}
-
-fn keep_stored_definitions(
-    stored: &[Game],
-    submitted: &[Game],
-    connected: &HashSet<&str>,
-) -> Vec<Game> {
-    let mut games = Vec::with_capacity(stored.len());
-    for game in submitted {
-        let Some(current) = stored
+    let local = if store.has_authoritative_state() {
+        store.load()?.local_state.local_games
+    } else {
+        vec![]
+    };
+    // Explicitly retained local candidates remain editable by legacy clients.
+    merged.settings = config.settings.clone();
+    merged.quick_action = config.quick_action.clone();
+    merged.favorites = config.favorites.clone();
+    merged.backup_path = config.backup_path.clone();
+    merged.devices.extend(config.devices.clone());
+    for game in &mut merged.games {
+        let Some(submitted) = config
+            .games
             .iter()
-            .find(|current| current.storage_key == game.storage_key)
+            .find(|g| g.storage_key == game.storage_key)
         else {
             continue;
         };
-        let keep_submitted = !connected.contains(game.storage_key.as_str())
-            || SharedGame::from(game) == SharedGame::from(current);
-        games.push(if keep_submitted {
-            game.clone()
-        } else {
-            current.clone()
-        });
+        if local.iter().any(|g| g.storage_key == game.storage_key) {
+            game.clone_from(submitted);
+        } else if SharedGame::from(submitted) == SharedGame::from(&*game) {
+            game.device_bindings.clone_from(&submitted.device_bindings);
+            game.game_paths.clone_from(&submitted.game_paths);
+            game.save_paths.clone_from(&submitted.save_paths);
+        }
     }
-    games.extend(
-        stored
-            .iter()
-            .filter(|current| {
-                !submitted
-                    .iter()
-                    .any(|game| game.storage_key == current.storage_key)
-            })
-            .cloned(),
-    );
-    games
+    merge_config_unlocked(&merged)
 }
 
 fn merge_config_unlocked(config: &Config) -> Result<(), ConfigError> {

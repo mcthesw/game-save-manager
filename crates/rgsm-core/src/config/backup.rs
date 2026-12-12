@@ -3,7 +3,10 @@ use std::path::PathBuf;
 
 use log::{info, warn};
 
-use crate::config::Config;
+use super::{
+    CloudNamespaceGeneration, Config, ConfigurationOwners, OwnerStoreError, owner_store::OwnerStore,
+};
+use crate::preclude::ConfigError;
 
 const MAX_CONFIG_BACKUPS: usize = 5;
 const CONFIG_FILE_NAME: &str = "GameSaveManager.config.json";
@@ -26,6 +29,21 @@ pub fn rotate_config_backups(config: &Config) {
 }
 
 fn rotate_config_backups_in(root: &std::path::Path, config: &Config) {
+    let store = OwnerStore::new(root.to_owned());
+    let bytes = if store.has_authoritative_state() {
+        store
+            .load()
+            .and_then(|owners| serde_json::to_vec_pretty(&owners).map_err(Into::into))
+    } else {
+        serde_json::to_vec_pretty(config).map_err(OwnerStoreError::from)
+    };
+    let serialized = match bytes {
+        Ok(bytes) => bytes,
+        Err(e) => {
+            warn!("Failed to capture configuration for backup: {e}");
+            return;
+        }
+    };
     // Shift existing backups: .backup.4 is dropped, .backup.3 → .backup.4, etc.
     for i in (1..MAX_CONFIG_BACKUPS).rev() {
         let src = backup_path_in(root, i - 1);
@@ -45,14 +63,6 @@ fn rotate_config_backups_in(root: &std::path::Path, config: &Config) {
         }
     }
 
-    // Store the previous effective Config projection for the existing restore UI.
-    let serialized = match serde_json::to_vec_pretty(config) {
-        Ok(serialized) => serialized,
-        Err(e) => {
-            warn!("Failed to serialize config backup: {e}");
-            return;
-        }
-    };
     if let Err(e) = fs::write(backup_path_in(root, 0), serialized) {
         warn!("Failed to create config backup: {e}");
     } else {
@@ -84,15 +94,87 @@ fn load_config_from_backup_in(
             format!("Backup index {index} does not exist"),
         ));
     }
-    // Validate the backup is parseable JSON before restoring
-    let content = fs::read_to_string(&src)?;
-    let config = serde_json::from_str::<Config>(&content).map_err(|e| {
-        std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            format!("Backup {index} is corrupt: {e}"),
-        )
-    })?;
-    Ok(config)
+    let bytes = fs::read(src)?;
+    let value: serde_json::Value = serde_json::from_slice(&bytes).map_err(std::io::Error::other)?;
+    if value.get("schema_version").is_some() {
+        let owners: ConfigurationOwners =
+            serde_json::from_value(value).map_err(std::io::Error::other)?;
+        owners.assemble_effective().map_err(std::io::Error::other)
+    } else {
+        serde_json::from_value(value).map_err(std::io::Error::other)
+    }
+}
+
+/// Roll back local settings without rolling back the connected cloud or other devices.
+pub(crate) fn restore(index: usize) -> Result<Config, ConfigError> {
+    let _lock = super::utils::CONFIG_STORE_LOCK
+        .lock()
+        .map_err(|_| ConfigError::StoreLockPoisoned)?;
+    let store = OwnerStore::runtime();
+    let value: serde_json::Value = serde_json::from_slice(&fs::read(backup_path(index))?)?;
+    let previous = super::utils::get_config_unlocked()?;
+    let mut owners = if store.has_authoritative_state() {
+        store.load()?
+    } else {
+        ConfigurationOwners::from_legacy(&previous, crate::device::get_current_device_id())
+    };
+    let id = owners.local_state.current_device_id.clone();
+    let legacy = value.get("schema_version").is_none();
+    let mut backup: ConfigurationOwners = if legacy {
+        let mut config: Config = serde_json::from_value(value)?;
+        config.normalize_local_fields();
+        ConfigurationOwners::from_legacy(&config, &id)
+    } else {
+        serde_json::from_value(value)?
+    };
+    backup.validate().map_err(OwnerStoreError::from)?;
+    if id != backup.local_state.current_device_id
+        || (!legacy && owners.local_state.cloud_library_id != backup.local_state.cloud_library_id)
+    {
+        return Err(OwnerStoreError::JoinInputsChanged.into());
+    }
+    let mut profile = backup
+        .device_profiles
+        .remove(&id)
+        .ok_or(OwnerStoreError::ProfileInputsChanged)?;
+    let current = &owners.device_profiles[&id];
+    profile
+        .local_archive_root
+        .clone_from(&current.local_archive_root);
+    if owners.local_state.cloud_namespace_generation == CloudNamespaceGeneration::V2 {
+        // Neither old management membership nor an old activation boundary
+        // authorizes transfers. Preserve the current live device scope.
+        let restored = std::mem::take(&mut profile.games);
+        profile.games.clone_from(&current.games);
+        for (key, game) in &mut profile.games {
+            if let Some(old) = restored.get(key) {
+                game.auto_backup.clone_from(&old.auto_backup);
+                game.auto_backup_limit = old.auto_backup_limit;
+                game.game_path.clone_from(&old.game_path);
+                game.binding.clone_from(&old.binding);
+                for (unit_id, settings) in &mut game.save_units {
+                    if let Some(old) = old.save_units.get(unit_id) {
+                        settings.clone_from(old);
+                    }
+                }
+            }
+        }
+        for key in &owners.local_state.known_deleted_game_ids {
+            if !owners.local_state.is_local_game(key) {
+                profile.remove_game_state(key, key);
+            }
+        }
+    } else {
+        owners.shared_library = backup.shared_library;
+        owners.local_state.local_games = backup.local_state.local_games;
+    }
+    owners.local_state.interface = backup.local_state.interface;
+    owners.local_state.game_order = backup.local_state.game_order;
+    owners.device_profiles.insert(id, profile);
+    let effective = owners.assemble_effective().map_err(OwnerStoreError::from)?;
+    rotate_config_backups(&previous);
+    store.write(&owners)?;
+    Ok(effective)
 }
 
 #[cfg(test)]

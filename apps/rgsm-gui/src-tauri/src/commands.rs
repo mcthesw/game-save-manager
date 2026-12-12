@@ -123,7 +123,7 @@ fn hook_pipeline<R: tauri::Runtime, M: Manager<R>>(manager: &M) -> Arc<HookPipel
     manager.state::<HookPipelineState>().snapshot()
 }
 
-fn svc<R: tauri::Runtime, M: Manager<R>>(manager: &M) -> ServiceContext {
+pub(crate) fn svc<R: tauri::Runtime, M: Manager<R>>(manager: &M) -> ServiceContext {
     ServiceContext::new(hook_pipeline(manager))
 }
 
@@ -441,11 +441,28 @@ pub async fn verify_archive_integrity(
     })
 }
 
-pub async fn set_config(app_handle: AppHandle, config: Config) -> Result<(), String> {
-    debug!(target:"rgsm::commands", "Setting config: {:?}", config.clone().sanitize());
-    let previous = get_config().map_err(|error| error.to_string())?;
-    if previous.quick_action.hotkeys != config.quick_action.hotkeys {
-        quick_actions::apply_config_hotkeys(&app_handle, &config).map_err(|error| {
+pub async fn set_config(
+    app_handle: AppHandle,
+    config: Option<Config>,
+    edits: Option<config::ConfigEdits>,
+) -> Result<(), String> {
+    let service = svc(&app_handle);
+    let previous = get_config().map_err(|e| e.to_string())?;
+    let mut candidate = previous.clone();
+    if let Some(ref edit) = edits {
+        if let Some(hotkeys) = edit.quick_action.get("hotkeys") {
+            candidate.quick_action.hotkeys =
+                serde_json::from_value(hotkeys.clone()).map_err(|e| e.to_string())?;
+        }
+    } else if let Some(ref config) = config {
+        candidate
+            .quick_action
+            .hotkeys
+            .clone_from(&config.quick_action.hotkeys);
+    }
+    let changed = previous.quick_action.hotkeys != candidate.quick_action.hotkeys;
+    if changed {
+        quick_actions::apply_config_hotkeys(&app_handle, &candidate).map_err(|error| {
             t!(
                 "error.hotkey_registration_failed",
                 reason = format!("{error:#}")
@@ -453,13 +470,24 @@ pub async fn set_config(app_handle: AppHandle, config: Config) -> Result<(), Str
             .to_string()
         })?;
     }
-    if let Err(error) = svc(&app_handle).save_config(&config).await {
-        if let Err(restore_error) = quick_actions::apply_config_hotkeys(&app_handle, &previous) {
-            error!("Failed to restore previous hotkeys after saving failed: {restore_error:#}");
-        }
-        return Err(error.to_string());
+    let saved = match (config, edits) {
+        (None, Some(edits)) => service.edit_preferences(edits),
+        (Some(config), None) => service
+            .save_config(&config)
+            .await
+            .and_then(|()| get_config())
+            .map_err(Into::into),
+        _ => Err(anyhow::anyhow!("Expected a single configuration update")),
     }
-    rebuild_pipeline_and_fire_config_saved(&app_handle, config, HookSource::UserManual).await;
+    .map_err(|error| {
+        if changed
+            && let Err(restore_error) = quick_actions::apply_config_hotkeys(&app_handle, &previous)
+        {
+            error!("Failed to restore previous hotkeys: {restore_error:#}");
+        }
+        error.to_string()
+    })?;
+    rebuild_pipeline_and_fire_config_saved(&app_handle, saved, HookSource::UserManual).await;
     Ok(())
 }
 
@@ -1050,17 +1078,9 @@ pub async fn set_quick_backup_game(app_handle: AppHandle, game: Game) -> Result<
 
 pub async fn clear_quick_backup_game(app_handle: AppHandle) -> Result<(), String> {
     info!(target:"rgsm::commands","Clearing quick backup game");
-    let mut config = get_config().map_err(|e| {
-        error!(target:"rgsm::commands", "Failed to get config: {:?}", e);
-        e.to_string()
-    })?;
-    config.quick_action.quick_action_game_id = None;
-    // Saving refreshes every runtime that mirrors the selection, including the
-    // quick action manager and the tray label.
-    svc(&app_handle).save_config(&config).await.map_err(|e| {
-        error!(target:"rgsm::commands", "Failed to clear quick backup game: {:?}", e);
-        e.to_string()
-    })?;
+    let config = svc(&app_handle)
+        .select_quick_game(None)
+        .map_err(|e| e.to_string())?;
     rebuild_pipeline_and_fire_config_saved(&app_handle, config, HookSource::UserManual).await;
     Ok(())
 }

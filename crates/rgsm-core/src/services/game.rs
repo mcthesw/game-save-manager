@@ -2,8 +2,8 @@ use anyhow::{Result, anyhow, bail};
 
 use crate::backup::{AutoBackupConfig, Game, GameDeviceBinding, GameDraft};
 use crate::config::{
-    CloudNamespaceGeneration, GameAutomationSettingsDraft, cloud_bootstrap_inputs, get_config,
-    set_config,
+    CloudNamespaceGeneration, GameAutomationSettingsDraft, cloud_bootstrap_inputs, edit_config,
+    get_config,
 };
 use crate::hooks::{GameDeletedCtx, GameUpdatedCtx, HookSource};
 
@@ -79,16 +79,17 @@ impl ServiceContext {
     ) -> Result<()> {
         validate_auto_backup_config(auto_backup.as_ref())?;
 
-        let mut config = get_config()?;
-        let index = config
-            .position_game_by_identity(identity)
-            .ok_or_else(|| anyhow!("Game '{}' not found", identity))?;
+        let (updated_game, config) = edit_config(|config| {
+            let index = config
+                .position_game_by_identity(identity)
+                .ok_or_else(|| anyhow!("Game '{}' not found", identity))?;
 
-        let game = &mut config.games[index];
-        game.auto_backup = auto_backup;
-        let updated_game = game.clone();
+            let game = &mut config.games[index];
+            game.auto_backup = auto_backup;
+            let updated_game = game.clone();
 
-        set_config(&config).await?;
+            Ok(updated_game)
+        })?;
 
         self.pipeline()
             .fire_game_updated(&GameUpdatedCtx {
@@ -109,22 +110,23 @@ impl ServiceContext {
     ) -> Result<()> {
         validate_game_automation_config(automation.as_ref())?;
 
-        let mut config = get_config()?;
-        let index = config
-            .position_game_by_identity(storage_key)
-            .ok_or_else(|| anyhow!("Game with storage_key '{}' not found", storage_key))?;
-        let game = config.games[index].clone();
+        let (game, config) = edit_config(|config| {
+            let index = config
+                .position_game_by_identity(storage_key)
+                .ok_or_else(|| anyhow!("Game with storage_key '{}' not found", storage_key))?;
+            let game = config.games[index].clone();
 
-        match automation {
-            Some(automation) => config
-                .quick_action
-                .upsert_game_automation(&game, automation),
-            None => {
-                config.quick_action.remove_game_automation(&game);
+            match automation {
+                Some(automation) => config
+                    .quick_action
+                    .upsert_game_automation(&game, automation),
+                None => {
+                    config.quick_action.remove_game_automation(&game);
+                }
             }
-        }
 
-        set_config(&config).await?;
+            Ok(game)
+        })?;
 
         self.pipeline()
             .fire_game_updated(&GameUpdatedCtx {
@@ -148,28 +150,29 @@ impl ServiceContext {
         validate_auto_backup_config(auto_backup.as_ref())?;
         validate_game_automation_config(automation.as_ref())?;
 
-        let mut config = get_config()?;
-        let index = config
-            .position_game_by_identity(identity)
-            .ok_or_else(|| anyhow!("Game '{}' not found", identity))?;
+        let (updated_game, config) = edit_config(|config| {
+            let index = config
+                .position_game_by_identity(identity)
+                .ok_or_else(|| anyhow!("Game '{}' not found", identity))?;
 
-        config.games[index].auto_backup = auto_backup.map(|mut timer| {
-            timer.max_backup_count = None;
-            timer
-        });
-        config.games[index].auto_backup_limit = auto_backup_limit;
-        let updated_game = config.games[index].clone();
+            config.games[index].auto_backup = auto_backup.map(|mut timer| {
+                timer.max_backup_count = None;
+                timer
+            });
+            config.games[index].auto_backup_limit = auto_backup_limit;
+            let updated_game = config.games[index].clone();
 
-        match automation {
-            Some(automation) => config
-                .quick_action
-                .upsert_game_automation(&updated_game, automation),
-            None => {
-                config.quick_action.remove_game_automation(&updated_game);
+            match automation {
+                Some(automation) => config
+                    .quick_action
+                    .upsert_game_automation(&updated_game, automation),
+                None => {
+                    config.quick_action.remove_game_automation(&updated_game);
+                }
             }
-        }
 
-        set_config(&config).await?;
+            Ok(updated_game)
+        })?;
 
         self.pipeline()
             .fire_game_updated(&GameUpdatedCtx {

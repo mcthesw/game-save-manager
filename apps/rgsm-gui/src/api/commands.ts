@@ -189,7 +189,10 @@ export const commands = {
       await sdk.verifyArchiveIntegrity({ body: { game, date } })
     );
   },
-  async setConfig(config: types.SetConfigRequest['config']) {
+  async editConfig(edits: types.ConfigEdits) {
+    return unwrap<types.SetConfigResponses[200]>(await sdk.setConfig({ body: { edits } }));
+  },
+  async setConfig(config: types.Config) {
     return unwrap<types.SetConfigResponses[200]>(await sdk.setConfig({ body: { config } }));
   },
   async resetSettings() {

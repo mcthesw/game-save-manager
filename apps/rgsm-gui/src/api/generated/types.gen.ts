@@ -444,6 +444,27 @@ export type Config = {
   version: string;
 };
 
+export type ConfigEdits = {
+  appearance?: {
+    [key: string]: unknown;
+  };
+  backup_path?: string | null;
+  bindings?: {
+    [key: string]: GameDeviceBinding;
+  };
+  devices?: Array<Device>;
+  favorites?: Array<FavoriteTreeNode> | null;
+  locations?: Array<LocationEdit>;
+  order?: Array<string> | null;
+  quick_action?: {
+    [key: string]: unknown;
+  };
+  removed_devices?: Array<String>;
+  settings?: {
+    [key: string]: unknown;
+  };
+};
+
 export type CreateCloudLibraryRequest = {
   confirmed: boolean;
 };
@@ -972,6 +993,13 @@ export type LocalUpgradeView = {
   unknownSizes: number;
 };
 
+export type LocationEdit = {
+  device: String;
+  game: string;
+  path: string;
+  unit?: number | null;
+};
+
 export type LudusaviManifestStatus = {
   /**
    * Bundled manifest size in bytes.
@@ -1441,7 +1469,8 @@ export type ScanVnsRequest = {
 };
 
 export type SetConfigRequest = {
-  config: Config;
+  config?: null | Config;
+  edits?: null | ConfigEdits;
 };
 
 export type SetDeviceGameManagedRequest = {
