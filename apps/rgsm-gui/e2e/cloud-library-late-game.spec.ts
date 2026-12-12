@@ -67,6 +67,19 @@ test('game added after empty V2 creation is published for the second device', as
       })
       .toContain(GAME_NAME);
 
+    const row = session.pageB.locator(`[data-game-id="${GAME_NAME}"]`);
+    const manage = row.getByRole('button', { name: 'Manage on this device' });
+    await expect(manage).toBeVisible();
+    const statuses = async () =>
+      (
+        await hostPost<Array<{ game_id: string; managed: boolean; visible: boolean }>>(
+          session.hostB,
+          '/api/v1/get-current-device-game-statuses'
+        )
+      ).data.find((item) => item.game_id === GAME_NAME);
+    expect(await statuses()).toMatchObject({ managed: false, visible: false });
+    await manage.click();
+    await expect.poll(statuses).toMatchObject({ managed: true, visible: true });
     await session.pageA.reload();
     await openGame(session.pageA);
     const snapshotId = await createPublishedSnapshot(

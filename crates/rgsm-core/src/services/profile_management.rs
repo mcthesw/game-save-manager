@@ -19,6 +19,7 @@ pub struct CloudDeviceProfileView {
     pub deleted: bool,
     pub deletion_incomplete: bool,
     pub head_count: usize,
+    pub managed_games: Vec<String>,
 }
 
 impl ServiceContext {
@@ -66,6 +67,12 @@ impl ServiceContext {
                     device_id,
                     deleted,
                     head_count,
+                    managed_games: profile
+                        .into_iter()
+                        .flat_map(|p| p.games.iter())
+                        .filter(|(_, game)| game.visible)
+                        .map(|(id, _)| id.clone())
+                        .collect(),
                 }
             })
             .collect())

@@ -604,6 +604,7 @@ export type {
   PreviewSaveUnitResolutionRequest,
   PreviewSaveUnitResolutionResponse,
   PreviewSaveUnitResolutionResponses,
+  ProfileCopyOptions,
   ProgressNotice,
   ProgressRelation,
   QuickActionCompleted,

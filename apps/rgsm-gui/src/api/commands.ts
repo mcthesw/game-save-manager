@@ -48,8 +48,10 @@ export const commands = {
   async exportCloudJoinCode() {
     return unwrap(await sdk.exportCloudJoinCode());
   },
-  async reuseCloudDeviceLocations(deviceId: string) {
-    return unwrap(await sdk.reuseCloudDeviceLocations({ body: { deviceId, confirmed: true } }));
+  async reuseCloudDeviceLocations(deviceId: string, options: types.ProfileCopyOptions) {
+    return unwrap(
+      await sdk.reuseCloudDeviceLocations({ body: { deviceId, confirmed: true, options } })
+    );
   },
   async previewCloudJoinCode(code: string) {
     return unwrap(await sdk.previewCloudJoinCode({ body: { code, confirmed: false } }));

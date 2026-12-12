@@ -321,9 +321,9 @@ mod delete_tests {
             let mut discovered = shared.games[0].clone();
             discovered.storage_key = "newly-shared".into();
             updated.games.push(discovered);
-            let refreshed = current.for_updated_library(&shared, &updated);
+            let refreshed = current.for_managed_games_in(&updated);
             assert!(!refreshed.games.contains_key(&game.storage_key));
-            assert!(refreshed.games.contains_key("newly-shared"));
+            assert!(!refreshed.games.contains_key("newly-shared"));
             Ok(())
         })
     }
