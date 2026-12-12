@@ -6,6 +6,9 @@ mod game_identity;
 mod legacy_file;
 mod local_games;
 mod pending_game_metadata;
+mod pending_policy;
+pub(crate) use pending_policy::edit_policy;
+pub use pending_policy::{EnableRequest, PendingPolicy, RetentionRequest};
 mod preferences;
 pub use pending_game_metadata::{MetadataDecision, PendingGameMetadata};
 pub use preferences::{

@@ -75,6 +75,16 @@ const draft = reactive({
 });
 const originalLocal = ref('');
 const originalShared = ref<number | null>(null);
+const retryRetention = ref(false);
+const confirmedLimit = computed(() =>
+  sharedStatus.value
+    ? (sharedStatus.value.retention_limit ?? null)
+    : (props.cloudGame?.retention_limit ?? null)
+);
+function useConfirmedLimit() {
+  sharedRetentionEnabled.value = confirmedLimit.value !== null;
+  sharedRetentionLimit.value = confirmedLimit.value ?? 10;
+}
 const globalLimit = computed(() => config.value.settings.max_auto_backup_count);
 const retentionOptions = computed(() => [
   {
@@ -131,9 +141,10 @@ function syncDraft() {
   draft.onExit = automation?.on_process_exit ?? true;
   draft.intervalEnabled = automation?.in_process_interval_secs != null;
   draft.processIntervalSecs = automation?.in_process_interval_secs ?? 300;
-  originalShared.value = sharedStatus.value
-    ? (sharedStatus.value.retention_limit ?? null)
-    : (props.cloudGame?.retention_limit ?? null);
+  retryRetention.value = false;
+  originalShared.value = sharedStatus.value?.retention_pending
+    ? (sharedStatus.value.requested_limit ?? null)
+    : confirmedLimit.value;
   sharedRetentionEnabled.value = originalShared.value !== null;
   sharedRetentionLimit.value = originalShared.value ?? 10;
   originalLocal.value = JSON.stringify(localSettings());
@@ -192,11 +203,12 @@ async function saveDraft() {
     const nextRetention = sharedRetentionEnabled.value
       ? Math.max(1, sharedRetentionLimit.value ?? 1)
       : null;
-    const sharedChanged = isShared.value && nextRetention !== originalShared.value;
+    const sharedChanged =
+      isShared.value && (retryRetention.value || nextRetention !== originalShared.value);
     const riskyRetention =
       sharedChanged &&
       nextRetention !== null &&
-      (originalShared.value === null || nextRetention < originalShared.value);
+      (confirmedLimit.value === null || nextRetention < confirmedLimit.value);
     if (riskyRetention) {
       try {
         await feedback.confirm(
@@ -390,6 +402,23 @@ watch(
 
         <div v-if="isShared" class="settings-group">
           <h3>{{ $t('manage.shared_retention_limit') }}</h3>
+          <template v-if="sharedStatus?.retention_pending">
+            <p class="setting-hint">
+              {{
+                $t('manage.retention_pending', {
+                  current: confirmedLimit ?? $t('manage.retention_unlimited'),
+                })
+              }}
+            </p>
+            <div class="flex flex-wrap gap-2">
+              <KButton size="sm" @click="useConfirmedLimit">{{
+                $t('library_preferences.inherit')
+              }}</KButton>
+              <KCheckbox v-if="sharedStatus.retention_conflict" v-model="retryRetention">{{
+                $t('manage.retention_retry')
+              }}</KCheckbox>
+            </div>
+          </template>
           <div class="form-row">
             <span>{{ $t('manage.retention_limit_enabled') }}</span>
             <KSwitch

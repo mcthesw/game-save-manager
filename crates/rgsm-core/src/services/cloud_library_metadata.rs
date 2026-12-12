@@ -55,6 +55,27 @@ pub(super) async fn refresh_shared_library() -> Result<(), CloudLibraryServiceEr
             }
         }
     }
+    for (id, policy) in &local_state.pending_policy {
+        if let Some(request) = &policy.retention
+            && !registry.deleted_games.contains_key(id)
+            && !local_state.pending_game_metadata.contains_key(id)
+            && !local_state.is_local_game(id)
+            && let Some(game) = accepted
+                .games
+                .iter_mut()
+                .find(|game| game.storage_key == *id)
+            && game
+                .snapshot_retention
+                .map(|p| p.automatic_snapshots_per_branch)
+                == request.previous
+        {
+            game.snapshot_retention = request.limit.map(|automatic_snapshots_per_branch| {
+                crate::config::SharedSnapshotRetentionPolicy {
+                    automatic_snapshots_per_branch,
+                }
+            });
+        }
+    }
     let submitted = crate::config::SharedPreferences::capture(&accepted, &profile, &local_state);
     accepted.preferences =
         Some(submitted.publication(&local_state.preferences, remote.preferences.as_ref()));
@@ -82,6 +103,31 @@ pub(super) async fn refresh_shared_library() -> Result<(), CloudLibraryServiceEr
         } else {
             desired.games.remove(id);
         }
+    }
+    let disabled: Vec<_> = published
+        .games
+        .iter()
+        .filter(|(id, previous)| {
+            previous.cloud_sync_enabled
+                && desired
+                    .games
+                    .get(*id)
+                    .is_some_and(|game| !game.cloud_sync_enabled)
+        })
+        .map(|(id, _)| id.clone())
+        .collect();
+    if !disabled.is_empty() {
+        let device = state.current_device_id.clone();
+        CloudManifestRepository::new(operator.clone(), CLOUD_MANIFEST_PATH, 3)
+            .mutate(move |manifest| {
+                for id in &disabled {
+                    if let Some(game) = manifest.games.get_mut(id) {
+                        game.clear_head(&device);
+                    }
+                }
+                Ok(())
+            })
+            .await?;
     }
     if published != desired {
         DeviceProfileRepository::new(operator, 3)

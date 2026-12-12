@@ -587,3 +587,105 @@ fn metadata_conflict_uses_existing_choice_while_other_games_publish() {
         );
     });
 }
+
+#[test]
+fn disabled_game_and_retention_requests_survive_an_outage_and_recheck_the_remote_limit() {
+    let _lock = crate::config::lock_config_test_file();
+    runtime().block_on(async {
+        use crate::config::{InitialCatchUpPolicy, SharedSnapshotRetentionPolicy, SyncMode};
+        let fixture = Fixture::new().await;
+        fixture.service.connect_cloud_library().await.unwrap();
+        let token = tokio_util::sync::CancellationToken::new();
+        let path = fixture
+            .cloud
+            .path()
+            .join(crate::cloud_sync::v2::SHARED_LIBRARY_PATH);
+        let mut remote: crate::config::SharedLibrary =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        std::fs::write(&path, b"offline").unwrap();
+        let result = fixture
+            .service
+            .set_game_cloud_policy(
+                "ready",
+                false,
+                SyncMode::Manual,
+                InitialCatchUpPolicy::KeepRemote,
+                None,
+                &token,
+            )
+            .await
+            .unwrap();
+        assert!(!result.cloud_sync_enabled);
+        assert!(
+            fixture
+                .service
+                .request_game_enable(
+                    "ready",
+                    SyncMode::CloudBackup,
+                    InitialCatchUpPolicy::KeepRemote,
+                    None
+                )
+                .unwrap()
+        );
+        assert!(
+            fixture
+                .service
+                .set_shared_snapshot_retention("ready", Some(3), false)
+                .await
+                .is_err()
+        );
+        fixture
+            .service
+            .set_shared_snapshot_retention("ready", Some(3), true)
+            .await
+            .unwrap();
+        let (cached, profile, state) = cloud_bootstrap_inputs().unwrap();
+        assert!(state.pending_policy["ready"].enable.is_some());
+        assert!(!profile.games["ready"].cloud_sync_enabled);
+        assert!(
+            cached
+                .games
+                .iter()
+                .find(|g| g.storage_key == "ready")
+                .unwrap()
+                .snapshot_retention
+                .is_none()
+        );
+        remote
+            .games
+            .iter_mut()
+            .find(|g| g.storage_key == "ready")
+            .unwrap()
+            .snapshot_retention = Some(SharedSnapshotRetentionPolicy {
+            automatic_snapshots_per_branch: 12,
+        });
+        std::fs::write(&path, serde_json::to_vec(&remote).unwrap()).unwrap();
+        super::super::snapshot_sync::run_v2_snapshot_sync_once(&token)
+            .await
+            .unwrap();
+        let status = || {
+            fixture
+                .service
+                .current_device_game_statuses()
+                .unwrap()
+                .into_iter()
+                .find(|g| g.game_id == "ready")
+                .unwrap()
+        };
+        assert_eq!(status().retention_limit, Some(12));
+        assert!(status().retention_conflict);
+        assert_eq!(status().requested_limit, Some(3));
+        assert!(!status().enable_pending);
+        assert!(cloud_bootstrap_inputs().unwrap().1.games["ready"].cloud_sync_enabled);
+        fixture
+            .service
+            .set_shared_snapshot_retention("ready", Some(3), true)
+            .await
+            .unwrap();
+        super::super::cloud_library_metadata::refresh_shared_library()
+            .await
+            .unwrap();
+        assert!(!status().retention_pending);
+        assert_eq!(status().retention_limit, Some(3));
+    });
+}

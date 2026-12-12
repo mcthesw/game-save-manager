@@ -3,13 +3,10 @@ use specta::Type;
 
 use crate::app_dirs::resolve_app_path;
 use crate::cloud_sync::v2::{
-    CLOUD_MANIFEST_PATH, CloudManifestRepository, ManifestError, SharedLibraryRepository,
-    SnapshotState, SnapshotSyncCoordinator,
+    CLOUD_MANIFEST_PATH, CloudManifestRepository, ManifestError, SnapshotState,
+    SnapshotSyncCoordinator,
 };
-use crate::config::{
-    CloudNamespaceGeneration, SharedSnapshotRetentionPolicy, cloud_bootstrap_inputs, get_config,
-    replace_shared_library,
-};
+use crate::config::{CloudNamespaceGeneration, cloud_bootstrap_inputs, get_config};
 
 use super::sync::CloudLibraryServiceError;
 use super::{ServiceContext, cloud_library_target::bound_v2_operator};
@@ -48,31 +45,16 @@ impl ServiceContext {
             return Err(CloudLibraryServiceError::RetentionConfirmationRequired);
         }
 
-        if previous != limit {
-            let mut accepted_library = expected_library.clone();
-            let game = accepted_library
-                .games
-                .iter_mut()
-                .find(|game| game.storage_key == game_id)
-                .expect("game was found in the expected Shared Library");
-            game.snapshot_retention =
-                limit.map(
-                    |automatic_snapshots_per_branch| SharedSnapshotRetentionPolicy {
-                        automatic_snapshots_per_branch,
-                    },
-                );
-            let accepted_library =
-                SharedLibraryRepository::new(bound_v2_operator(&local_state).await?, 3)
-                    .compare_replace(&expected_library, &accepted_library)
-                    .await?;
-            replace_shared_library(&expected_library, &accepted_library)?;
-        }
-
-        let deleted = match limit {
-            Some(_) => self.enforce_retention_now(game_id).await?,
-            None => 0,
-        };
-        Ok(SnapshotRetentionOutcome { limit, deleted })
+        crate::config::edit_policy(&local_state, game_id, |pending, _| {
+            pending.retention =
+                (previous != limit).then_some(crate::config::RetentionRequest { previous, limit });
+        })?;
+        // The coordinator publishes it after a fresh comparison. Until then the
+        // current policy remains authoritative, including for automatic cleanup.
+        Ok(SnapshotRetentionOutcome {
+            limit: previous,
+            deleted: 0,
+        })
     }
 
     pub async fn set_snapshot_retention_protected(

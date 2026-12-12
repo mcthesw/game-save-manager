@@ -602,6 +602,38 @@ impl ServiceContext {
         convergence
     }
 
+    /// The UI records the request without claiming that the game's archives
+    /// have already been published. Mode changes on an active game stay explicit.
+    pub fn request_game_enable(
+        &self,
+        game_id: &str,
+        mode: SyncMode,
+        catch_up: InitialCatchUpPolicy,
+        live_save: Option<&LiveSaveSyncOptions>,
+    ) -> Result<bool, CloudLibraryServiceError> {
+        self.require_shared_game(game_id)?;
+        let (_, profile, state) = cloud_bootstrap_inputs()?;
+        if profile
+            .games
+            .get(game_id)
+            .is_some_and(|settings| settings.cloud_sync_enabled)
+        {
+            return Ok(false);
+        }
+        if live_save.is_some_and(|o| o.snapshot_on_exit && o.process_name.trim().is_empty()) {
+            return Err(CloudLibraryServiceError::LiveSaveProcessRequired);
+        }
+        let process = live_save.map(|o| (o.process_name.clone(), o.snapshot_on_exit));
+        crate::config::edit_policy(&state, game_id, |pending, _| {
+            pending.enable = Some(crate::config::EnableRequest {
+                mode,
+                catch_up,
+                process,
+            });
+        })?;
+        Ok(true)
+    }
+
     pub async fn set_game_cloud_policy(
         &self,
         game_id: &str,
@@ -611,7 +643,9 @@ impl ServiceContext {
         live_save: Option<LiveSaveSyncOptions>,
         cancellation: &CancellationToken,
     ) -> Result<GameSyncModeOutcome, CloudLibraryServiceError> {
-        self.require_shared_game(game_id)?;
+        if enabled {
+            self.require_shared_game(game_id)?;
+        }
         if let Some(options) = &live_save
             && options.snapshot_on_exit
             && options.process_name.trim().is_empty()
@@ -621,6 +655,23 @@ impl ServiceContext {
         let (_, expected_profile, local_state) = cloud_bootstrap_inputs()?;
         if local_state.cloud_namespace_generation != CloudNamespaceGeneration::V2 {
             return Err(CloudLibraryServiceError::ActiveLibraryUnavailable);
+        }
+        if !enabled {
+            let remembered = expected_profile
+                .games
+                .get(game_id)
+                .ok_or_else(|| CloudLibraryServiceError::GameProfileNotFound(game_id.to_owned()))?
+                .sync_mode;
+            crate::config::edit_policy(&local_state, game_id, |pending, settings| {
+                pending.enable = None;
+                settings.cloud_sync_enabled = false;
+            })?;
+            return Ok(GameSyncModeOutcome {
+                cloud_sync_enabled: false,
+                mode: remembered,
+                published: 0,
+                downloaded: 0,
+            });
         }
         let materializer = self.converged_materializer().await?;
         let mut accepted_profile = expected_profile.clone();
@@ -637,19 +688,33 @@ impl ServiceContext {
         } else {
             settings.snapshot_sync_activation_revision
         };
-        let local_baseline = if newly_enabled {
-            effective_config
+        let snapshots = if newly_enabled {
+            let game = effective_config
                 .games
                 .iter()
                 .find(|game| game.storage_key == game_id)
-                .ok_or_else(|| CloudLibraryServiceError::GameProfileNotFound(game_id.to_string()))?
-                .get_game_snapshots_info()?
-                .backups
-                .into_iter()
-                .map(|snapshot| snapshot.date)
-                .collect()
+                .ok_or_else(|| {
+                    CloudLibraryServiceError::GameProfileNotFound(game_id.to_string())
+                })?;
+            Some(match game.get_game_snapshots_info() {
+                Ok(snapshots) => snapshots,
+                Err(crate::preclude::BackupError::Io(error))
+                    if error.kind() == std::io::ErrorKind::NotFound =>
+                {
+                    GameSnapshots::new(game.name.clone())
+                }
+                Err(error) => return Err(error.into()),
+            })
         } else {
-            settings.snapshot_sync_local_baseline.clone()
+            None
+        };
+        let local_baseline = match &snapshots {
+            Some(catalog) => catalog
+                .backups
+                .iter()
+                .map(|snapshot| snapshot.date.clone())
+                .collect(),
+            None => settings.snapshot_sync_local_baseline.clone(),
         };
         settings.cloud_sync_enabled = enabled;
         settings.sync_mode = mode;
@@ -665,42 +730,9 @@ impl ServiceContext {
 
         let operator = bound_v2_operator(&local_state).await?;
 
-        // When disabling cloud sync, clear this Device's advertised head
-        // BEFORE publishing the disabled profile. If we published first and
-        // the manifest mutation failed, a repeated disable would skip the
-        // clear (was_enabled == false), leaving the stale head visible to
-        // other Devices indefinitely.
-        if !enabled && was_enabled {
-            let device_id = local_state.current_device_id.clone();
-            CloudManifestRepository::new(operator.clone(), CLOUD_MANIFEST_PATH, 3)
-                .mutate(move |manifest| {
-                    if let Some(game) = manifest.games.get_mut(game_id) {
-                        game.clear_head(&device_id);
-                    }
-                    Ok(())
-                })
-                .await?;
-        }
-
-        DeviceProfileRepository::new(operator.clone(), 3)
-            .publish(
-                &local_state.current_device_id,
-                &accepted_profile.without_local_games(&local_state),
-            )
-            .await?;
-        replace_current_device_profile(&expected_profile, &accepted_profile)?;
-
-        let published = if newly_enabled {
-            let game = effective_config
-                .games
-                .iter()
-                .find(|game| game.storage_key == game_id)
-                .ok_or_else(|| {
-                    CloudLibraryServiceError::GameProfileNotFound(game_id.to_string())
-                })?;
-            let snapshots = game.get_game_snapshots_info()?;
+        let published = if let Some(snapshots) = snapshots {
             let coordinator = SnapshotSyncCoordinator::new(
-                operator,
+                operator.clone(),
                 accepted_profile
                     .local_archive_root
                     .as_deref()
@@ -735,6 +767,14 @@ impl ServiceContext {
         } else {
             0
         };
+        DeviceProfileRepository::new(operator.clone(), 3)
+            .publish(
+                &local_state.current_device_id,
+                &accepted_profile.without_local_games(&local_state),
+            )
+            .await?;
+        replace_current_device_profile(&expected_profile, &accepted_profile)?;
+
         Ok(GameSyncModeOutcome {
             mode,
             cloud_sync_enabled: enabled,
