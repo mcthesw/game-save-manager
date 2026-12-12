@@ -22,9 +22,6 @@ pub enum QuickActionCommand {
         game: Box<Game>,
         respond_to: oneshot::Sender<anyhow::Result<()>>,
     },
-    ReloadCurrentGame {
-        respond_to: oneshot::Sender<anyhow::Result<()>>,
-    },
     TriggerBackup(QuickActionType),
     TriggerApply(QuickActionType),
 }
@@ -40,6 +37,7 @@ pub struct QuickActionManager {
     state: Mutex<QuickActionState>,
     command_tx: UnboundedSender<QuickActionCommand>,
     cancel_token: CancellationToken,
+    reload: tokio::sync::Notify,
 }
 
 impl Drop for QuickActionManager {
@@ -63,6 +61,7 @@ impl QuickActionManager {
                 ..Default::default()
             }),
             command_tx,
+            reload: tokio::sync::Notify::new(),
             cancel_token: cancel_token.clone(),
         });
 
@@ -84,14 +83,8 @@ impl QuickActionManager {
         Ok(())
     }
 
-    pub async fn reload_current_game_from_config(&self) -> anyhow::Result<()> {
-        let (tx, rx) = oneshot::channel();
-        self.command_tx
-            .send(QuickActionCommand::ReloadCurrentGame { respond_to: tx })
-            .context("failed to send ReloadCurrentGame command")?;
-        rx.await
-            .context("manager dropped ReloadCurrentGame response")??;
-        Ok(())
+    pub fn request_reload(&self) {
+        self.reload.notify_one();
     }
 
     pub fn trigger_backup(&self, trigger: QuickActionType) {
@@ -164,6 +157,9 @@ impl QuickActionWorker {
                     info!("QuickActionWorker received cancel signal, shutting down gracefully");
                     break;
                 },
+                _ = self.manager.reload.notified() => {
+                    if let Err(error)=self.handle_reload_current_game(){warn!("Could not refresh quick action game: {error:#}");}
+                }
                 cmd = self.command_rx.recv() => {
                     match cmd {
                         Some(cmd) => self.handle_command(cmd).await,
@@ -184,10 +180,6 @@ impl QuickActionWorker {
             }
             QuickActionCommand::SetCurrentGame { game, respond_to } => {
                 let result = self.handle_set_current_game(*game).await;
-                let _ = respond_to.send(result);
-            }
-            QuickActionCommand::ReloadCurrentGame { respond_to } => {
-                let result = self.handle_reload_current_game().await;
                 let _ = respond_to.send(result);
             }
             QuickActionCommand::TriggerBackup(trigger) => {
@@ -223,7 +215,7 @@ impl QuickActionWorker {
         Ok(())
     }
 
-    async fn handle_reload_current_game(&mut self) -> anyhow::Result<()> {
+    fn handle_reload_current_game(&mut self) -> anyhow::Result<()> {
         let config = get_config().context("failed to load config")?;
         let current_game = config.selected_quick_action_game().cloned();
         let label = current_game_label(current_game.as_ref());

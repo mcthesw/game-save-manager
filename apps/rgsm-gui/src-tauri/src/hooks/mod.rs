@@ -45,11 +45,6 @@ impl HookPipelineState {
 pub fn build_builtin_pipeline(app: &AppHandle, config: &Config) -> HookPipeline {
     let mut hooks: Vec<Box<dyn LifecycleHook>> = Vec::new();
 
-    if config.settings.extra_backup_when_apply {
-        hooks.push(Box::new(
-            rgsm_core::hooks::pre_restore_backup_hook::PreRestoreBackupHook,
-        ));
-    }
     hooks.push(Box::new(runtime_sync_hook::RuntimeSyncHook::new(
         app.clone(),
     )));

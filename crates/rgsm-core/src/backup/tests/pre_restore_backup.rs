@@ -4,7 +4,7 @@ use crate::{
     backup::{Game, SaveUnit, SaveUnitSource, SaveUnitType},
     config::Config,
     device::get_current_device_id,
-    hooks::{HookPipeline, HookSource, PreRestoreBackupHook},
+    hooks::{HookPipeline, HookSource},
     preclude::BackupError,
     services::ServiceContext,
 };
@@ -31,9 +31,8 @@ fn game_for(path: &Path) -> Game {
 }
 
 fn service() -> ServiceContext {
-    ServiceContext::new(Arc::new(HookPipeline::new(vec![Box::new(
-        PreRestoreBackupHook,
-    )])))
+    // Required protection must still run without optional host hooks.
+    ServiceContext::new(Arc::new(HookPipeline::new(vec![])))
 }
 
 struct Fixture {
