@@ -157,11 +157,12 @@ test('two V1 devices cut over, join, and keep V2 device boundaries', async ({ br
     await toggleCloudEnabled(pageB, hostB, false);
     const profileAAfter = await readDeviceProfile(seeded.cloudRoot, DEVICE_A_ID);
     expect(profileAAfter.games).toEqual(profileA.games);
-    const profileBAfter = await readDeviceProfile(seeded.cloudRoot, DEVICE_B_ID);
-    expect(profileBAfter.games).toEqual({
-      ...(profileB.games as Record<string, unknown>),
-      'Echo Keep': { ...gameB, cloud_sync_enabled: false },
-    });
+    await expect
+      .poll(async () => (await readDeviceProfile(seeded.cloudRoot, DEVICE_B_ID)).games)
+      .toEqual({
+        ...(profileB.games as Record<string, unknown>),
+        'Echo Keep': { ...gameB, cloud_sync_enabled: false },
+      });
 
     await writeSave(seeded.deviceA, 'branch-from-a\n');
     await writeSave(seeded.deviceB, 'branch-from-b\n');

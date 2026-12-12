@@ -110,6 +110,7 @@ impl OwnerStore {
         if let Some(existing) = existing {
             owners.preserve_local_scope(&existing);
             owners.capture_metadata_changes(&existing);
+            owners.local_state.pending_policy = existing.local_state.pending_policy.clone();
             owners.local_state.preferences = existing.local_state.preferences.clone();
             owners.local_state.cloud_namespace_generation =
                 existing.local_state.cloud_namespace_generation;
@@ -268,6 +269,10 @@ impl OwnerStore {
             return Err(OwnerStoreError::ProfileInputsChanged);
         }
         owners
+            .local_state
+            .pending_policy
+            .retain(|id, _| accepted.games.contains_key(id));
+        owners
             .device_profiles
             .insert(current_device_id, accepted.clone());
         self.write(&owners)
@@ -332,6 +337,7 @@ impl OwnerStore {
         {
             changed |= preferences.remove_game(game_id);
         }
+        changed |= owners.local_state.pending_policy.remove(game_id).is_some();
         changed |= owners
             .local_state
             .pending_game_metadata

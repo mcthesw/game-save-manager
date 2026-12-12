@@ -145,11 +145,31 @@ pub async fn set_game_sync_mode(
     initial_catch_up: InitialCatchUpPolicy,
     live_save: Option<rgsm_core::services::LiveSaveSyncOptions>,
 ) -> Result<GameSyncModeOutcome, CloudLibraryServiceError> {
-    crate::cloud_operation::run(
+    let state = app.state::<crate::cloud_operation::CloudOperationState>();
+    if !enabled {
+        state.cancel_current_sync();
+    }
+    let service = ServiceContext::new(app.state::<HookPipelineState>().snapshot());
+    if enabled
+        && service.request_game_enable(game_id, mode, initial_catch_up, live_save.as_ref())?
+    {
+        state.request_game(game_id);
+        return Ok(GameSyncModeOutcome {
+            mode,
+            cloud_sync_enabled: false,
+            published: 0,
+            downloaded: 0,
+        });
+    }
+    let outcome = crate::cloud_operation::run(
         app,
         set_game_sync_mode_inner(app, game_id, enabled, mode, initial_catch_up, live_save),
     )
-    .await
+    .await;
+    if outcome.is_ok() && !enabled {
+        state.request_game(game_id);
+    }
+    outcome
 }
 
 async fn set_game_sync_mode_inner(

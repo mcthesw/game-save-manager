@@ -53,12 +53,12 @@ test('per-game upload download disable re-enable', async ({ browser }) => {
     expect(await readSave(seeded.deviceB)).toBe(saveBAfterA);
 
     await toggleCloudEnabled(session.pageA, session.hostA, false);
-    expect(
-      deviceGameSettings(await readDeviceProfile(seeded.cloudRoot, DEVICE_A_ID))
-    ).toMatchObject({
-      cloud_sync_enabled: false,
-      sync_mode: 'cloud_backup',
-    });
+    await expect
+      .poll(async () => deviceGameSettings(await readDeviceProfile(seeded.cloudRoot, DEVICE_A_ID)))
+      .toMatchObject({
+        cloud_sync_enabled: false,
+        sync_mode: 'cloud_backup',
+      });
     expect(
       deviceGameSettings(await readDeviceProfile(seeded.cloudRoot, DEVICE_B_ID)).sync_mode
     ).toBe('cloud_backup');

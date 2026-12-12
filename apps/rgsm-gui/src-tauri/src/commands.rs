@@ -823,13 +823,14 @@ pub async fn set_shared_snapshot_retention(
     confirmed: bool,
     app_handle: AppHandle,
 ) -> Result<rgsm_core::services::SnapshotRetentionOutcome, String> {
-    run_cloud_operation(&app_handle, async {
-        ServiceContext::new(app_handle.state::<HookPipelineState>().snapshot())
-            .set_shared_snapshot_retention(&game_id, limit, confirmed)
-            .await
-            .map_err(|error| cloud_error_message(&error))
-    })
-    .await
+    let outcome = ServiceContext::new(app_handle.state::<HookPipelineState>().snapshot())
+        .set_shared_snapshot_retention(&game_id, limit, confirmed)
+        .await
+        .map_err(|error| cloud_error_message(&error))?;
+    app_handle
+        .state::<crate::cloud_operation::CloudOperationState>()
+        .request_game(&game_id);
+    Ok(outcome)
 }
 
 pub async fn set_snapshot_retention_protected(

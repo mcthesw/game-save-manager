@@ -602,6 +602,7 @@ export type Device = {
 
 export type DeviceGameStatus = {
   definition_conflict: boolean;
+  enable_pending: boolean;
   game_id: string;
   /**
    * Snapshots recorded on this device, so the overview can list real content before the cloud answers.
@@ -609,7 +610,10 @@ export type DeviceGameStatus = {
   local_snapshots: number;
   managed: boolean;
   metadata_sync_pending: boolean;
+  requested_limit?: number | null;
+  retention_conflict: boolean;
   retention_limit?: number | null;
+  retention_pending: boolean;
   shared: boolean;
   sync_mode: SyncMode;
   visible: boolean;

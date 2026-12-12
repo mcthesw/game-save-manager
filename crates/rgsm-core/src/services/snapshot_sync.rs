@@ -109,9 +109,10 @@ async fn run_full_round(
 ) -> Result<SnapshotReconciliationOutcome, SnapshotSyncServiceError> {
     super::game_deletion::converge_local_deleted_games().await?;
     super::cloud_library_metadata::refresh_shared_library().await?;
+    let pending_error = resume_enables(cancellation).await?;
     super::snapshot_description::refresh_snapshot_descriptions().await?;
     let Some(runtime) = load_runtime()? else {
-        return Ok(SnapshotReconciliationOutcome::default());
+        return pending_error.map_or_else(|| Ok(SnapshotReconciliationOutcome::default()), Err);
     };
     runtime.target.verify().await.map_err(BackendError::from)?;
     let tombstones = runtime.coordinator.converge_local_tombstones().await?;
@@ -137,6 +138,62 @@ async fn run_full_round(
         reconcile_one_game(&runtime, game_id, cancellation)
     })
     .await
+    .and_then(|outcome| pending_error.map_or(Ok(outcome), Err))
+}
+
+async fn resume_enables(
+    cancellation: &CancellationToken,
+) -> Result<Option<SnapshotSyncServiceError>, SnapshotSyncServiceError> {
+    let (_, profile, state) = cloud_bootstrap_inputs()?;
+    let mut failure = None;
+    for (id, policy) in &state.pending_policy {
+        let Some(request) = &policy.enable else {
+            continue;
+        };
+        if state.pending_game_metadata.contains_key(id)
+            || state.is_local_game(id)
+            || !profile.games.contains_key(id)
+        {
+            continue;
+        }
+        if cancellation.is_cancelled() {
+            return Err(SnapshotSyncServiceError::Cancelled);
+        }
+        let service = super::ServiceContext::new(Arc::new(crate::hooks::HookPipeline::new(vec![])));
+        let options = request
+            .process
+            .as_ref()
+            .map(
+                |(process_name, snapshot_on_exit)| super::LiveSaveSyncOptions {
+                    process_name: process_name.clone(),
+                    snapshot_on_exit: *snapshot_on_exit,
+                },
+            );
+        match service
+            .set_game_cloud_policy(
+                id,
+                true,
+                request.mode,
+                request.catch_up,
+                options,
+                cancellation,
+            )
+            .await
+        {
+            Ok(_) => crate::config::edit_policy(&state, id, |pending, _| {
+                if pending.enable == policy.enable {
+                    pending.enable = None;
+                }
+            })?,
+            Err(error)
+                if super::cloud_failure_kind(&error) == super::CloudFailureKind::RateLimited =>
+            {
+                return Err(error.into());
+            }
+            Err(error) => failure = Some(error.into()),
+        }
+    }
+    Ok(failure)
 }
 
 async fn reconcile_one_game(
@@ -320,6 +377,9 @@ pub(super) fn local_fingerprint() -> Option<u64> {
     ))
     .ok()?
     .hash(&mut hasher);
+    serde_json::to_vec(&state.pending_policy)
+        .ok()?
+        .hash(&mut hasher);
     format!("{:?}", state.pending_game_metadata).hash(&mut hasher);
     format!("{:?}", runtime.targets).hash(&mut hasher);
     format!("{:?}", runtime.game_names).hash(&mut hasher);

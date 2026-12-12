@@ -34,6 +34,20 @@ impl OwnerStore {
         {
             return Err(OwnerStoreError::SharedLibraryInputsChanged);
         }
+        state.pending_policy.retain(|id, policy| {
+            if let Some(request) = &policy.retention
+                && remote.games.iter().any(|game| {
+                    game.storage_key == *id
+                        && game
+                            .snapshot_retention
+                            .map(|p| p.automatic_snapshots_per_branch)
+                            == request.limit
+                })
+            {
+                policy.retention = None;
+            }
+            policy.retention.is_some() || policy.enable.is_some()
+        });
         for id in completed {
             if let Some(current) = state.pending_game_metadata.get_mut(id) {
                 if expected.pending_game_metadata.get(id) == Some(current) {

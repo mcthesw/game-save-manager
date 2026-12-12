@@ -65,7 +65,18 @@ const cloudReady = computed(() => library.value !== null);
 
 const games = computed(() => {
   const keyword = search.value.trim().toLowerCase();
-  const rows = library.value?.games ?? localRows.value;
+  const rows =
+    library.value?.games.map((row) => {
+      const local = localRows.value.find((item) => item.game_id === row.game_id);
+      return local
+        ? {
+            ...row,
+            cloud_sync_enabled: local.cloud_sync_enabled,
+            managed: local.managed,
+            sync_mode: local.sync_mode,
+          }
+        : row;
+    }) ?? localRows.value;
   if (!keyword) return rows;
   return rows.filter((game) => game.name.toLowerCase().includes(keyword));
 });
@@ -115,7 +126,13 @@ function needsProgressChoice(game: CloudArchiveGameView) {
   return game.managed && game.cloud_sync_enabled && (game.requires_choice || game.has_update);
 }
 
+function policyStatus(game: CloudArchiveGameView) {
+  return deviceGameStatuses.value.find((status) => status.game_id === game.game_id);
+}
 function syncStatus(game: CloudArchiveGameView) {
+  const policy = policyStatus(game);
+  if (policy?.enable_pending) return 'enable_pending';
+  if (policy?.retention_pending) return 'retention_pending';
   if (game.definition_conflict) return 'conflict';
   if (game.metadata_sync_pending) return 'metadata_pending';
   if (!cloudReady.value) return lastError.value ? 'unavailable' : 'loading';
@@ -187,7 +204,7 @@ async function setCloudEnabled(game: CloudArchiveGameView, enabled: boolean) {
       await reload();
       return;
     }
-    await reload();
+    await refreshConfig();
   } finally {
     busyGameId.value = '';
   }
@@ -359,11 +376,13 @@ function openGame(game: CloudArchiveGameView) {
 
           <div class="flex justify-center">
             <KSwitch
-              :model-value="game.managed && game.cloud_sync_enabled"
+              :model-value="
+                game.managed && (game.cloud_sync_enabled || !!policyStatus(game)?.enable_pending)
+              "
               :disabled="
-                !cloudReady ||
-                game.definition_conflict ||
-                game.metadata_sync_pending ||
+                (!game.cloud_sync_enabled &&
+                  !policyStatus(game)?.enable_pending &&
+                  (game.definition_conflict || game.metadata_sync_pending)) ||
                 !game.managed ||
                 busyGameId === game.game_id
               "

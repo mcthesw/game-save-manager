@@ -45,7 +45,10 @@ test('protect snapshot and set shared retention limit', async ({ browser }) => {
     await protectSnapshot(session.pageA, keepId!);
     await setSharedRetention(session.pageA, 1);
 
-    expectSharedRetentionLimit(await readJson(cloudPaths(seeded.cloudRoot).sharedLibrary), 1);
+    await expect(async () => {
+      expectSharedRetentionLimit(await readJson(cloudPaths(seeded.cloudRoot).sharedLibrary), 1);
+      expect(existsSync(cloudArchivePath(seeded.cloudRoot, second!))).toBe(false);
+    }).toPass({ timeout: 20_000 });
     const manifest = await readJson(cloudPaths(seeded.cloudRoot).manifest);
     expect(liveSnapshotState(manifest, keepId).retention_protected).toBe(true);
     expect(existsSync(cloudArchivePath(seeded.cloudRoot, keepId!))).toBe(true);

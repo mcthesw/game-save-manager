@@ -17,6 +17,10 @@ pub struct DeviceGameStatus {
     pub metadata_sync_pending: bool,
     pub definition_conflict: bool,
     pub retention_limit: Option<u32>,
+    pub enable_pending: bool,
+    pub retention_pending: bool,
+    pub retention_conflict: bool,
+    pub requested_limit: Option<u32>,
     pub managed: bool,
     pub visible: bool,
     pub sync_mode: SyncMode,
@@ -49,6 +53,10 @@ impl ServiceContext {
                     metadata_sync_pending: false,
                     definition_conflict: false,
                     retention_limit: None,
+                    enable_pending: false,
+                    retention_pending: false,
+                    retention_conflict: false,
+                    requested_limit: None,
                     managed: true,
                     visible: true,
                     sync_mode: SyncMode::Manual,
@@ -69,6 +77,7 @@ impl ServiceContext {
             .into_iter()
             .map(|game| {
                 let settings = profile.games.get(&game.storage_key);
+                let policy = local_state.pending_policy.get(&game.storage_key);
                 DeviceGameStatus {
                     shared: local_state.is_cloud_library_game(&library, &game.storage_key),
                     metadata_sync_pending: local_state
@@ -83,6 +92,17 @@ impl ServiceContext {
                                 .games
                                 .iter()
                                 .any(|shared| shared.storage_key == game.storage_key)),
+                    enable_pending: policy.is_some_and(|p| p.enable.is_some()),
+                    retention_pending: policy.is_some_and(|p| p.retention.is_some()),
+                    retention_conflict: policy.and_then(|p| p.retention.as_ref()).is_some_and(
+                        |request| {
+                            request.previous
+                                != game
+                                    .snapshot_retention
+                                    .map(|p| p.automatic_snapshots_per_branch)
+                        },
+                    ),
+                    requested_limit: policy.and_then(|p| p.retention.as_ref()?.limit),
                     retention_limit: library
                         .games
                         .iter()
@@ -127,6 +147,10 @@ impl ServiceContext {
             shared: true,
             metadata_sync_pending: false,
             definition_conflict: false,
+            retention_conflict: current.as_ref().is_some_and(|game| game.retention_conflict),
+            enable_pending: current.as_ref().is_some_and(|game| game.enable_pending),
+            retention_pending: current.as_ref().is_some_and(|game| game.retention_pending),
+            requested_limit: current.as_ref().and_then(|game| game.requested_limit),
             retention_limit: current.as_ref().and_then(|game| game.retention_limit),
             sync_mode: current
                 .as_ref()
@@ -188,6 +212,10 @@ impl ServiceContext {
             shared: true,
             metadata_sync_pending: false,
             definition_conflict: false,
+            retention_conflict: current.as_ref().is_some_and(|game| game.retention_conflict),
+            enable_pending: current.as_ref().is_some_and(|game| game.enable_pending),
+            retention_pending: current.as_ref().is_some_and(|game| game.retention_pending),
+            requested_limit: current.as_ref().and_then(|game| game.requested_limit),
             retention_limit: current.as_ref().and_then(|game| game.retention_limit),
             sync_mode: current
                 .as_ref()

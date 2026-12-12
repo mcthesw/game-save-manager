@@ -269,6 +269,8 @@ pub struct DeviceBehaviorSettings {
 
 #[derive(Debug, Serialize, Deserialize, Clone, Type, utoipa::ToSchema)]
 pub struct LocalState {
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub pending_policy: std::collections::BTreeMap<String, super::PendingPolicy>,
     #[serde(default)]
     pub preferences: super::PreferenceState,
     pub schema_version: u32,
@@ -392,6 +394,7 @@ impl ConfigurationOwners {
                     .iter()
                     .map(|game| game.storage_key.clone())
                     .collect(),
+                pending_policy: Default::default(),
                 pending_game_metadata: Default::default(),
                 known_deleted_game_ids: BTreeSet::new(),
             },
@@ -508,6 +511,7 @@ impl ConfigurationOwners {
         incoming.local_state.cloud_library_id = self.local_state.cloud_library_id.clone();
         incoming.local_state.known_deleted_game_ids =
             self.local_state.known_deleted_game_ids.clone();
+        incoming.local_state.pending_policy = self.local_state.pending_policy.clone();
         incoming.local_state.preferences = self.local_state.preferences.clone();
         self.local_state = incoming.local_state;
         self.device_profiles.retain(|device_id, _| {
