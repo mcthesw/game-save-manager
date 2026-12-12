@@ -88,6 +88,10 @@ pub fn router() -> Router<HttpHostState> {
         )
         .merge(super::cloud_join::router())
         .route(
+            "/api/v1/library-preferences",
+            post(super::profile_reuse::preferences),
+        )
+        .route(
             "/api/v1/reuse-cloud-device-locations",
             post(super::profile_reuse::reuse),
         )
@@ -367,6 +371,7 @@ pub fn router() -> Router<HttpHostState> {
         http_connect_cloud_library,
         super::cloud_join::export,
         super::profile_reuse::reuse,
+        super::profile_reuse::preferences,
         super::cloud_join::preview,
         super::cloud_join::import,
         http_create_cloud_library,

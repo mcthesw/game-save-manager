@@ -339,10 +339,17 @@ impl ServiceContext {
         let session = CloudSyncSessionConfig::from(&local_state.cloud_settings);
         let bootstrap = CloudLibraryBootstrap::new(session.get_op()?, 3);
         let descriptor = CloudNamespaceDescriptor::default();
+        let mut seeded = shared_library.clone();
+        seeded.preferences = Some(crate::config::SharedPreferences::capture(
+            &shared_library,
+            &device_profile,
+            &local_state,
+        ));
         bootstrap
-            .create_empty(&descriptor, &shared_library, &device_profile)
+            .create_empty(&descriptor, &seeded, &device_profile)
             .await?;
         activate_cloud_namespace_v2(&shared_library, &device_profile, &descriptor.library_id)?;
+        crate::config::replace_shared_library(&shared_library, &seeded)?;
         self.publish_enabled_local_progress(&CancellationToken::new())
             .await?;
         Ok(CloudLibraryStatus::Active {
@@ -1097,6 +1104,7 @@ mod tests {
         CloudNamespaceClassification::SupportedV2 {
             descriptor: CloudNamespaceDescriptor::default(),
             shared_library: SharedLibrary {
+                preferences: None,
                 schema_version: V2_CONFIG_SCHEMA_VERSION,
                 games: Vec::new(),
             },

@@ -55,3 +55,35 @@ pub async fn reuse(
     })
     .await
 }
+
+#[derive(Deserialize, utoipa::ToSchema)]
+pub struct PreferenceRequest {
+    pub edit: Option<rgsm_core::config::PreferenceEdit>,
+}
+
+#[utoipa::path(post, path="/api/v1/library-preferences",operation_id="libraryPreferences",
+request_body=PreferenceRequest,responses((status=200,body=rgsm_core::config::PreferenceReview),(status=400,body=ApiError)))]
+pub async fn preferences(
+    State(state): State<HttpHostState>,
+    Json(request): Json<PreferenceRequest>,
+) -> Result<Json<rgsm_core::config::PreferenceReview>, ApiError> {
+    let changed = request.edit.is_some();
+    let review =
+        rgsm_core::config::library_preferences(request.edit).map_err(ApiError::from_command)?;
+    if changed {
+        let config = get_config().map_err(ApiError::from_command)?;
+        super::rebuild_pipeline_and_fire_config_saved(
+            state.app(),
+            config,
+            rgsm_core::hooks::HookSource::UserManual,
+        )
+        .await;
+        if review.pending {
+            state
+                .app()
+                .state::<crate::cloud_operation::CloudOperationState>()
+                .request_preferences();
+        }
+    }
+    Ok(Json(review))
+}

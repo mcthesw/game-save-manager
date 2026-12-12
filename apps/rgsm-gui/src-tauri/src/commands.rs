@@ -482,6 +482,20 @@ pub async fn set_config(
         }
         error.to_string()
     })?;
+    if (previous.favorites != saved.favorites
+        || previous
+            .games
+            .iter()
+            .map(|g| &g.storage_key)
+            .ne(saved.games.iter().map(|g| &g.storage_key))
+        || config::DeviceBehaviorSettings::from(&previous.settings)
+            != config::DeviceBehaviorSettings::from(&saved.settings))
+        && config::library_preferences(None).is_ok_and(|review| review.pending)
+    {
+        app_handle
+            .state::<crate::cloud_operation::CloudOperationState>()
+            .request_preferences();
+    }
     rebuild_pipeline_and_fire_config_saved(&app_handle, saved, HookSource::UserManual).await;
     Ok(())
 }

@@ -394,6 +394,7 @@ mod tests {
 
     fn shared_library() -> SharedLibrary {
         SharedLibrary {
+            preferences: None,
             schema_version: V2_CONFIG_SCHEMA_VERSION,
             games: Vec::new(),
         }

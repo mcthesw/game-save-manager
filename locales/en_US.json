@@ -18,6 +18,29 @@
         "release_notes": "What’s new",
         "manual_download": "Download manually"
     },
+    "library_preferences": {
+        "title": "Library preferences",
+        "arrangement": "Favorites and game order",
+        "backup": "Backup and restore",
+        "override": "Use this device’s settings only",
+        "hint": "Changes here apply to all devices unless you choose a local override.",
+        "pending": "Waiting to sync",
+        "conflict": "Review changes from both devices",
+        "local": "This device",
+        "shared": "Library",
+        "inherit": "Use library settings",
+        "publish": "Share this version",
+        "private": "Keep only on this device",
+        "merge": "Apply suggested merge",
+        "suggested": "Suggested result",
+        "on": "On",
+        "off": "Off",
+        "empty": "No favorites",
+        "confirm": "Use the latest library settings here? Your local override will be removed.",
+        "error": "Could not update preferences",
+        "order": "Game order",
+        "favorites": "Favorites"
+    },
     "cloud_join": {
         "reuse": {
             "title": "Copy device settings",

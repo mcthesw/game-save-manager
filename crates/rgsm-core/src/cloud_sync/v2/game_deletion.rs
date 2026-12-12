@@ -100,6 +100,9 @@ impl SharedGameDeletion {
         {
             let mut accepted = expected.clone();
             accepted.games.retain(|game| game.storage_key != game_id);
+            if let Some(preferences) = &mut accepted.preferences {
+                preferences.remove_game(game_id);
+            }
             shared.compare_replace(&expected, &accepted).await?;
         }
 
@@ -362,6 +365,7 @@ mod tests {
 
     fn shared_library() -> SharedLibrary {
         SharedLibrary {
+            preferences: None,
             schema_version: V2_CONFIG_SCHEMA_VERSION,
             games: vec![SharedGame {
                 name: "Example".into(),

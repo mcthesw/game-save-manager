@@ -126,6 +126,127 @@ pub struct FavoriteTreeNode {
 }
 
 impl FavoriteTreeNode {
+    pub(super) fn portable(nodes: &[Self], ids: &std::collections::HashSet<&str>) -> Vec<Self> {
+        nodes
+            .iter()
+            .filter_map(|node| {
+                let mut item = node.clone();
+                if item.is_leaf {
+                    return item
+                        .game_id
+                        .as_deref()
+                        .filter(|id| ids.contains(*id))
+                        .map(|_| node.clone());
+                }
+                let children = Self::portable(node.children.as_deref().unwrap_or_default(), ids);
+                if children.is_empty() && node.children.as_ref().is_some_and(|v| !v.is_empty()) {
+                    return None;
+                }
+                item.children = Some(children);
+                Some(item)
+            })
+            .collect()
+    }
+    pub(super) fn retain_private(
+        target: &mut Vec<Self>,
+        old: &[Self],
+        ids: &std::collections::HashSet<&str>,
+    ) {
+        for node in old {
+            if node.is_leaf {
+                if !node.game_id.as_deref().is_some_and(|id| ids.contains(id)) {
+                    target.push(node.clone());
+                }
+            } else {
+                let mut private = Vec::new();
+                Self::retain_private(
+                    &mut private,
+                    node.children.as_deref().unwrap_or_default(),
+                    ids,
+                );
+                if private.is_empty() {
+                    continue;
+                }
+                if let Some(existing) = target
+                    .iter_mut()
+                    .find(|entry| entry.node_id == node.node_id && !entry.is_leaf)
+                {
+                    Self::retain_private(
+                        existing.children.get_or_insert_with(Vec::new),
+                        &private,
+                        ids,
+                    );
+                } else {
+                    let mut item = node.clone();
+                    item.children = Some(private);
+                    target.push(item);
+                }
+            }
+        }
+    }
+
+    /// A move or two incompatible changes require a choice of tree. Independent
+    /// additions and removals are safe to offer as a suggestion.
+    pub(super) fn combine(base: &[Self], local: &[Self], remote: &[Self]) -> Option<Vec<Self>> {
+        if base == local {
+            return Some(remote.to_vec());
+        }
+        if base == remote || local == remote {
+            return Some(local.to_vec());
+        }
+        let key = |n: &Self| {
+            if n.is_leaf {
+                n.game_id.clone().unwrap_or_else(|| n.node_id.clone())
+            } else {
+                n.node_id.clone()
+            }
+        };
+        // Merging independent entries must never silently discard a move.
+        // Reordering existing entries alongside another change needs a choice.
+        for side in [local, remote] {
+            let ids = side
+                .iter()
+                .map(key)
+                .collect::<std::collections::HashSet<_>>();
+            let existing = base
+                .iter()
+                .map(key)
+                .collect::<std::collections::HashSet<_>>();
+            if ids.len() != side.len()
+                || existing.len() != base.len()
+                || base
+                    .iter()
+                    .map(key)
+                    .filter(|id| ids.contains(id))
+                    .ne(side.iter().map(key).filter(|id| existing.contains(id)))
+            {
+                return None;
+            }
+        }
+        let mut result = Vec::new();
+        let mut keys = std::collections::HashSet::new();
+        for entry in remote.iter().chain(local).chain(base) {
+            let id = key(entry);
+            if !keys.insert(id.clone()) {
+                continue;
+            }
+            let b = base.iter().find(|n| key(n) == id);
+            let l = local.iter().find(|n| key(n) == id);
+            let r = remote.iter().find(|n| key(n) == id);
+            let selected = if b == l {
+                r
+            } else if b == r || l == r {
+                l
+            } else {
+                return None;
+            };
+            if let Some(item) = selected {
+                result.push(item.clone());
+            }
+        }
+        Some(result)
+    }
+
     fn bind_legacy_games(nodes: &mut [Self], games: &[Game]) {
         for node in nodes {
             if node.is_leaf && node.game_id.is_none() {

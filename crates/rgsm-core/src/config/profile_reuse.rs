@@ -42,6 +42,7 @@ pub(crate) fn reuse_profile_locations(
             .clone_from(&source.quick_action.sounds);
     }
     let mut defaults = current.for_shared_library(&SharedLibrary {
+        preferences: None,
         schema_version: current.schema_version,
         games: games.to_vec(),
     });

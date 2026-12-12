@@ -89,6 +89,7 @@ impl ServiceContext {
     ) -> Result<CloudLibraryJoinReview, CloudLibraryServiceError> {
         let (library, _, state) = cloud_bootstrap_inputs()?;
         let candidates = SharedLibrary {
+            preferences: None,
             schema_version: library.schema_version,
             games: state.definition_candidates(),
         };
@@ -114,6 +115,7 @@ impl ServiceContext {
     ) -> Result<CloudLibraryJoinOutcome, CloudLibraryServiceError> {
         let (library, profile, state) = cloud_bootstrap_inputs()?;
         let candidates = SharedLibrary {
+            preferences: None,
             schema_version: library.schema_version,
             games: state
                 .definition_candidates()

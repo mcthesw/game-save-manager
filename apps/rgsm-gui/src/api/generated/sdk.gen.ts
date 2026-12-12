@@ -191,6 +191,9 @@ import type {
   KeepV2LocalProgressData,
   KeepV2LocalProgressErrors,
   KeepV2LocalProgressResponses,
+  LibraryPreferencesData,
+  LibraryPreferencesErrors,
+  LibraryPreferencesResponses,
   ListConfigBackupsData,
   ListConfigBackupsErrors,
   ListConfigBackupsResponses,
@@ -1088,6 +1091,22 @@ export const keepV2LocalProgress = <ThrowOnError extends boolean = false>(
     ThrowOnError
   >({
     url: '/api/v1/keep-v2-local-progress',
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...options.headers,
+    },
+  });
+
+export const libraryPreferences = <ThrowOnError extends boolean = false>(
+  options: Options<LibraryPreferencesData, ThrowOnError>
+): RequestResult<LibraryPreferencesResponses, LibraryPreferencesErrors, ThrowOnError> =>
+  (options.client ?? client).post<
+    LibraryPreferencesResponses,
+    LibraryPreferencesErrors,
+    ThrowOnError
+  >({
+    url: '/api/v1/library-preferences',
     ...options,
     headers: {
       'Content-Type': 'application/json',

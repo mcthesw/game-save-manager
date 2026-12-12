@@ -73,6 +73,14 @@ impl OwnerStore {
             remote,
             &HashMap::from([(accepted.device.id.clone(), accepted)]),
         );
+        owners.initialize_preferences(
+            profile.games.is_empty()
+                && profile.private_favorites.is_empty()
+                && profile.behavior
+                    == super::super::DeviceBehaviorSettings::from(
+                        &super::super::Settings::default(),
+                    ),
+        );
         Ok(owners)
     }
 

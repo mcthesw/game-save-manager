@@ -137,6 +137,7 @@ pub(crate) fn restore(index: usize) -> Result<Config, ConfigError> {
         .device_profiles
         .remove(&id)
         .ok_or(OwnerStoreError::ProfileInputsChanged)?;
+    let before = owners.local_preferences();
     let current = &owners.device_profiles[&id];
     profile
         .local_archive_root
@@ -171,6 +172,7 @@ pub(crate) fn restore(index: usize) -> Result<Config, ConfigError> {
     owners.local_state.interface = backup.local_state.interface;
     owners.local_state.game_order = backup.local_state.game_order;
     owners.device_profiles.insert(id, profile);
+    owners.keep_restore_local(before);
     let effective = owners.assemble_effective().map_err(OwnerStoreError::from)?;
     rotate_config_backups(&previous);
     store.write(&owners)?;

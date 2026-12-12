@@ -312,9 +312,14 @@ pub fn v2_live_save_sync_targets() -> Result<Vec<LiveSaveSyncTarget>, SnapshotSy
 /// Everything local that decides what a round does; unchanged inputs plus an
 /// unchanged cloud library make a round a no-op.
 pub(super) fn local_fingerprint() -> Option<u64> {
-    let (_, _, state) = cloud_bootstrap_inputs().ok()?;
+    let (library, profile, state) = cloud_bootstrap_inputs().ok()?;
     let runtime = load_runtime().ok()??;
     let mut hasher = DefaultHasher::new();
+    serde_json::to_vec(&crate::config::SharedPreferences::capture(
+        &library, &profile, &state,
+    ))
+    .ok()?
+    .hash(&mut hasher);
     format!("{:?}", state.pending_game_metadata).hash(&mut hasher);
     format!("{:?}", runtime.targets).hash(&mut hasher);
     format!("{:?}", runtime.game_names).hash(&mut hasher);
@@ -588,6 +593,7 @@ mod tests {
         let targets = sync_targets(
             &profile,
             &crate::config::SharedLibrary {
+                preferences: None,
                 schema_version: crate::config::V2_CONFIG_SCHEMA_VERSION,
                 games: Vec::new(),
             },
@@ -611,6 +617,7 @@ mod tests {
         let resumed = sync_targets(
             &profile,
             &crate::config::SharedLibrary {
+                preferences: None,
                 schema_version: crate::config::V2_CONFIG_SCHEMA_VERSION,
                 games: Vec::new(),
             },

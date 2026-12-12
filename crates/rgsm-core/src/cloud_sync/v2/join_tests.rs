@@ -195,6 +195,7 @@ fn game(id: &str, name: &str, unit_id: u32) -> SharedGame {
 
 fn library(games: Vec<SharedGame>) -> SharedLibrary {
     SharedLibrary {
+        preferences: None,
         schema_version: V2_CONFIG_SCHEMA_VERSION,
         games,
     }

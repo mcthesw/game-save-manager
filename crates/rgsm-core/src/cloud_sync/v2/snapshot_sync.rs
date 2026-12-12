@@ -1375,6 +1375,7 @@ mod tests {
         write_manifest(&operator, &manifest).await;
 
         let shared_with_limit = |limit: Option<u32>| crate::config::SharedLibrary {
+            preferences: None,
             schema_version: crate::config::V2_CONFIG_SCHEMA_VERSION,
             games: vec![crate::config::SharedGame {
                 name: "Game".into(),
