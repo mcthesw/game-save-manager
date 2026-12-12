@@ -62,7 +62,7 @@ macro_rules! gate {
                 return Err(e);
             }
         }
-        Ok(())
+        Ok::<(), BackupError>(())
     }};
 }
 
@@ -72,7 +72,9 @@ impl HookPipeline {
     }
     /// Gate: aborts on first hook error, returning it to the caller.
     pub async fn fire_before_restore(&self, ctx: &BeforeRestoreCtx) -> Result<(), BackupError> {
-        gate!(self, on_before_restore, ctx)
+        gate!(self, on_before_restore, ctx)?;
+        // Safety is required even in hosts with no optional hooks.
+        super::pre_restore_backup_hook::protect_live_save(ctx)
     }
     pub async fn fire_snapshot_applied(&self, ctx: &SnapshotAppliedCtx) {
         fire!(self, on_snapshot_applied, ctx);

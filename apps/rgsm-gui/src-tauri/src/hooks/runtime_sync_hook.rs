@@ -29,7 +29,7 @@ impl RuntimeSyncHook {
         }
     }
 
-    async fn sync_quick_actions(&self) -> Result<()> {
+    fn sync_quick_actions(&self) {
         if let Err(error) = crate::quick_actions::refresh_hotkeys(&self.app) {
             // A hotkey that another program already owns must not fail the save.
             log::warn!(
@@ -38,14 +38,14 @@ impl RuntimeSyncHook {
             );
         }
         if let Some(manager) = self.app.try_state::<Arc<QuickActionManager>>() {
-            manager.reload_current_game_from_config().await?;
+            manager.request_reload();
         }
-        Ok(())
     }
 
-    async fn sync_all(&self) -> Result<()> {
+    fn sync_all(&self) -> Result<()> {
         self.sync_timers();
-        self.sync_quick_actions().await
+        self.sync_quick_actions();
+        Ok(())
     }
 }
 
@@ -66,14 +66,14 @@ impl LifecycleHook for RuntimeSyncHook {
     }
 
     async fn on_game_updated(&self, _ctx: &GameUpdatedCtx) -> Result<()> {
-        self.sync_all().await
+        self.sync_all()
     }
 
     async fn on_game_deleted(&self, _ctx: &GameDeletedCtx) -> Result<()> {
-        self.sync_all().await
+        self.sync_all()
     }
 
     async fn on_config_saved(&self, _ctx: &ConfigSavedCtx) -> Result<()> {
-        self.sync_all().await
+        self.sync_all()
     }
 }
