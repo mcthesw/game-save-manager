@@ -4,6 +4,12 @@ import { shareUnchangedItems } from '../utils/stableCollections';
 import { commands, DEFAULT_CONFIG, type Config, type DeviceGameStatus } from '../api/commands';
 import { $t } from '../i18n';
 
+import { configEdits } from '../utils/configEdits';
+
+let baseline = structuredClone(DEFAULT_CONFIG) as Config;
+let saves = Promise.resolve(true);
+let generation = 0;
+const copyConfig = (value: Config): Config => JSON.parse(JSON.stringify(value));
 const config = ref<Config>(structuredClone(DEFAULT_CONFIG));
 const deviceGameStatuses = ref<DeviceGameStatus[]>([]);
 const isLoading = ref(false);
@@ -32,6 +38,9 @@ async function readConfig(libraryOnly: boolean, isCurrent = () => true): Promise
     if (statuses.status === 'error') throw new Error(statuses.error);
     if (!isCurrent()) return false;
     if (libraryOnly) {
+      const updated = copyConfig(result.data);
+      baseline.games = updated.games;
+      baseline.devices = updated.devices;
       // Cloud metadata refresh must not replace local settings being edited.
       config.value.games = shareUnchangedItems(
         config.value.games,
@@ -42,6 +51,8 @@ async function readConfig(libraryOnly: boolean, isCurrent = () => true): Promise
         config.value.devices = result.data.devices;
       }
     } else {
+      generation++;
+      baseline = copyConfig(result.data);
       config.value = result.data;
     }
     if (!isEqual(deviceGameStatuses.value, statuses.data)) {
@@ -69,12 +80,21 @@ function refreshLibraryConfig(isCurrent: () => boolean): Promise<boolean> {
   return latestRead;
 }
 
-async function saveConfig(): Promise<boolean> {
+function saveConfig(): Promise<boolean> {
+  const snapshot = copyConfig(config.value);
+  const current = generation;
+  const from = baseline;
+  saves = saves.then(() => persist(snapshot, current === generation ? baseline : from, current));
+  return saves;
+}
+
+async function persist(snapshot: Config, from: Config, current: number): Promise<boolean> {
   try {
-    const result = await commands.setConfig(config.value);
+    const result = await commands.editConfig(configEdits(from, snapshot));
     if (result.status === 'error') {
       throw new Error(result.error);
     }
+    if (current === generation) baseline = snapshot;
     return true;
   } catch (e) {
     error(`Failed to set config: ${e}`);

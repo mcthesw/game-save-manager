@@ -387,10 +387,11 @@ pub async fn http_verify_archive_integrity(
         .map_err(ApiError::from_command)
 }
 
-#[derive(Debug, Deserialize, ToSchema)]
+#[derive(Deserialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SetConfigRequest {
-    pub config: Config,
+    pub config: Option<Config>,
+    pub edits: Option<rgsm_core::config::ConfigEdits>,
 }
 
 #[utoipa::path(
@@ -404,7 +405,7 @@ pub async fn http_set_config(
     State(state): State<HttpHostState>,
     Json(request): Json<SetConfigRequest>,
 ) -> Result<Json<()>, ApiError> {
-    commands::set_config(state.app().clone(), request.config)
+    commands::set_config(state.app().clone(), request.config, request.edits)
         .await
         .map(Json)
         .map_err(ApiError::from_command)

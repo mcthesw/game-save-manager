@@ -1,4 +1,6 @@
 mod app_config;
+mod edits;
+pub use edits::ConfigEdits;
 pub mod backup;
 mod game_identity;
 mod legacy_file;

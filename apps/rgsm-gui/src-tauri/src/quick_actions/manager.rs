@@ -10,10 +10,7 @@ use tokio::sync::{
 };
 use tokio_util::sync::CancellationToken;
 
-use rgsm_core::{
-    backup::Game,
-    config::{get_config, set_config},
-};
+use rgsm_core::{backup::Game, config::get_config};
 
 use super::{QuickActionType, quick_apply, quick_backup};
 
@@ -212,15 +209,8 @@ impl QuickActionWorker {
     }
 
     async fn handle_set_current_game(&mut self, game: Game) -> anyhow::Result<()> {
-        let mut config = get_config().context("failed to load config")?;
-        config.quick_action.quick_action_game_id = Some(if game.storage_key.is_empty() {
-            game.name.clone()
-        } else {
-            game.storage_key.clone()
-        });
-        set_config(&config)
-            .await
-            .context("failed to persist quick action game")?;
+        crate::commands::svc(&self.manager.app_handle())
+            .select_quick_game(Some(game.storage_key.clone()))?;
 
         {
             let mut state = self.manager.lock_state();
