@@ -471,7 +471,7 @@ export type ConfigEdits = {
   bindings?: {
     [key: string]: GameDeviceBinding;
   };
-  devices?: Array<Device>;
+  devices?: Array<DeviceEdit>;
   favorites?: Array<FavoriteTreeNode> | null;
   locations?: Array<LocationEdit>;
   order?: Array<string> | null;
@@ -598,6 +598,18 @@ export type Device = {
     [key: string]: string;
   };
   resources?: Array<DeviceResource>;
+};
+
+export type DeviceEdit = {
+  id: String;
+  name?: string | null;
+  next_resource_id?: null | U32;
+  previous_resources?: Array<DeviceResource> | null;
+  removed_variables?: Array<string>;
+  resources?: Array<DeviceResource> | null;
+  variables?: {
+    [key: string]: string;
+  };
 };
 
 export type DeviceGameStatus = {

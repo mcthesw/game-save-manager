@@ -307,6 +307,7 @@ export type {
   DetectStoreUserIdsResponse,
   DetectStoreUserIdsResponses,
   Device,
+  DeviceEdit,
   DeviceGameStatus,
   DeviceProfileRemovalOutcome,
   DeviceResource,

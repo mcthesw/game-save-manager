@@ -1230,6 +1230,7 @@
         "cloud_access_denied": "Cloud storage refused access. Check the account, keys, and permissions in Cloud Sync.",
         "cloud_settings_invalid": "The cloud storage settings are not valid. Check them in Cloud Sync.",
         "cloud_library_damaged": "The Cloud Library is incomplete or damaged. Open Cloud Sync and choose \"Rebuild from this device\".",
+        "device_resources_changed": "Device paths changed while you were editing. Reload settings and try again.",
         "cloud_library_changed": "The Cloud Library was changed on another device. Refresh and try again.",
         "cloud_reconnect_required": "This device needs to reconnect to the Cloud Library. Open Cloud Sync and choose \"Reconnect this device\".",
         "cloud_snapshot_history_differs": "Snapshot %{id} has a different history on this device and in the Cloud Library, so nothing was changed. To keep the Cloud Library's copy, delete the snapshot on this device and download it again.",

@@ -2,7 +2,7 @@
 use super::{Config, FavoriteTreeNode};
 use crate::{
     backup::SaveUnitSource,
-    device::{Device, DeviceId},
+    device::{DeviceId, DeviceResource, DeviceResourceId},
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
@@ -17,10 +17,24 @@ pub struct ConfigEdits {
     pub backup_path: Option<String>,
     pub favorites: Option<Vec<FavoriteTreeNode>>,
     pub order: Option<Vec<String>>,
-    pub devices: Vec<Device>,
+    pub devices: Vec<DeviceEdit>,
     pub removed_devices: Vec<DeviceId>,
     pub locations: Vec<LocationEdit>,
     pub bindings: HashMap<String, crate::backup::GameDeviceBinding>,
+}
+
+#[derive(Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DeviceEdit {
+    pub id: DeviceId,
+    pub name: Option<String>,
+    #[serde(default)]
+    pub variables: HashMap<String, String>,
+    #[serde(default)]
+    pub removed_variables: Vec<String>,
+    pub resources: Option<Vec<DeviceResource>>,
+    pub next_resource_id: Option<DeviceResourceId>,
+    pub previous_resources: Option<Vec<DeviceResource>>,
 }
 
 #[derive(Serialize, Deserialize, utoipa::ToSchema)]
@@ -71,7 +85,31 @@ impl ConfigEdits {
         }
         for device in self.devices {
             anyhow::ensure!(device.id == *device_id, "Device identity changed");
-            config.devices.insert(device.id.clone(), device);
+            let target = config
+                .devices
+                .get_mut(device_id)
+                .ok_or_else(|| anyhow::anyhow!("Device identity changed"))?;
+            if let Some(name) = device.name {
+                target.name = name;
+            }
+            target.path_variables.extend(device.variables);
+            for key in device.removed_variables {
+                target.path_variables.remove(&key);
+            }
+            if let Some(resources) = device.resources {
+                // An ID allocated by another form cannot be repurposed under
+                // an existing path binding. Refresh before retrying the edit.
+                anyhow::ensure!(
+                    target.resources == resources
+                        || device.previous_resources.as_ref() == Some(&target.resources),
+                    "{}",
+                    rust_i18n::t!("error.device_resources_changed")
+                );
+                target.resources = resources;
+                target.next_resource_id = target
+                    .next_resource_id
+                    .max(device.next_resource_id.unwrap_or_default());
+            }
         }
         for id in self.removed_devices {
             anyhow::ensure!(id != *device_id, "Cannot remove current device");

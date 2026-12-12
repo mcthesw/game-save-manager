@@ -28,3 +28,21 @@ test('copied paths refer to stable unit and game identities', () => {
     { game: 'demo', unit: 4, device: 'B', path: 'two' },
   ]);
 });
+
+test('renaming a device does not resubmit its resources and path variables', () => {
+  const device = { id: 'A', name: 'Old', resources: [], path_variables: { SAVE: 'C:/save' } };
+  const edits = configEdits(
+    { ...config, devices: { A: device } },
+    { ...config, devices: { A: { ...device, name: 'New' } } }
+  );
+  assert.deepEqual(edits.devices, [{ id: 'A', name: 'New' }]);
+});
+
+test('only changed path variables are sent', () => {
+  const device = { id: 'A', name: 'Desk', path_variables: { A: 'a', B: 'b', C: 'c' } };
+  const edits = configEdits(
+    { ...config, devices: { A: device } },
+    { ...config, devices: { A: { ...device, path_variables: { A: 'new', B: 'b' } } } }
+  );
+  assert.deepEqual(edits.devices, [{ id: 'A', variables: { A: 'new' }, removed_variables: ['C'] }]);
+});
