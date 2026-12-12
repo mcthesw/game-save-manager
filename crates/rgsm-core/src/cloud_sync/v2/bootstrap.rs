@@ -15,11 +15,17 @@ use crate::config::{DeviceProfile, OwnershipError, SharedLibrary};
 
 #[async_trait]
 pub trait CloudLibraryTransport: NamespaceTransport {
+    fn shared_operator(&self) -> Option<&opendal::Operator> {
+        None
+    }
     async fn write(&self, path: &str, bytes: &[u8]) -> Result<(), opendal::Error>;
 }
 
 #[async_trait]
 impl CloudLibraryTransport for OpenDalNamespaceTransport {
+    fn shared_operator(&self) -> Option<&opendal::Operator> {
+        Some(&self.operator)
+    }
     async fn write(&self, path: &str, bytes: &[u8]) -> Result<(), opendal::Error> {
         self.operator.write(path, bytes.to_vec()).await?;
         Ok(())
