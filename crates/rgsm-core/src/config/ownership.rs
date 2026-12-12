@@ -455,12 +455,11 @@ impl ConfigurationOwners {
             .iter()
             .map(|game| game.storage_key.clone())
             .collect::<HashSet<_>>();
-        let previously_managed = self
+        let previously_managed = &self
             .device_profiles
             .get(&current_device_id)
             .ok_or_else(|| OwnershipError::MissingDeviceProfile(current_device_id.clone()))?
-            .games
-            .clone();
+            .games;
         let mut incoming = Self::from_legacy(config, &current_device_id);
         let mut current_profile = incoming
             .device_profiles
@@ -485,12 +484,25 @@ impl ConfigurationOwners {
                 .copied()
                 .flatten();
         }
-        // The flat compatibility view cannot represent "not managed" or
-        // Device Visibility. Preserve both for existing shared Games, while
-        // still creating conservative defaults for genuinely new Games.
+        // Only new games should inherit sync defaults from the flat config.
+        // V2 sync changes go through the device profile, including enablement.
         current_profile.games.retain(|game_id, settings| {
             if let Some(previous) = previously_managed.get(game_id) {
                 settings.visible = previous.visible;
+                if self.local_state.cloud_namespace_generation == CloudNamespaceGeneration::V2 {
+                    settings.cloud_sync_enabled = previous.cloud_sync_enabled;
+                    settings.sync_mode = previous.sync_mode;
+                    settings.snapshot_sync_activation_revision =
+                        previous.snapshot_sync_activation_revision;
+                    settings
+                        .snapshot_sync_local_baseline
+                        .clone_from(&previous.snapshot_sync_local_baseline);
+                    settings.initial_catch_up = previous.initial_catch_up;
+                    settings
+                        .live_save_process_name
+                        .clone_from(&previous.live_save_process_name);
+                    settings.live_save_snapshot_on_exit = previous.live_save_snapshot_on_exit;
+                }
                 true
             } else {
                 !previously_shared.contains(game_id)
