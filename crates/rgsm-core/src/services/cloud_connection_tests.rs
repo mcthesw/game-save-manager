@@ -698,3 +698,36 @@ fn disabled_game_and_retention_requests_survive_an_outage_and_recheck_the_remote
         assert_eq!(status().retention_limit, Some(3));
     });
 }
+
+#[test]
+fn targeted_refresh_does_not_reread_other_device_profiles() {
+    let _lock = crate::config::lock_config_test_file();
+    runtime().block_on(async {
+        let fixture = Fixture::new().await;
+        fixture.service.connect_cloud_library().await.unwrap();
+        let snapshot = fixture.service.cloud_library_snapshot(None).await.unwrap();
+        let other = fixture
+            .cloud
+            .path()
+            .join(device_profile_path("other-device"));
+        assert!(other.is_file());
+        std::fs::write(other, b"unreadable").unwrap();
+        let refreshed = fixture
+            .service
+            .cloud_library_snapshot(Some((
+                snapshot.library.library_id,
+                snapshot.device_profiles.clone(),
+            )))
+            .await
+            .unwrap();
+        assert_eq!(refreshed.device_profiles, snapshot.device_profiles);
+        assert!(fixture.service.cloud_library_snapshot(None).await.is_err());
+        assert!(
+            fixture
+                .service
+                .cloud_library_snapshot(Some(("another-library".into(), vec![])))
+                .await
+                .is_err()
+        );
+    })
+}
