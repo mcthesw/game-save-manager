@@ -70,12 +70,16 @@ pub async fn store(app: &AppHandle) -> Result<(), String> {
     let service = rgsm_core::services::ServiceContext::new(
         app.state::<crate::hooks::HookPipelineState>().snapshot(),
     );
+    let origin = connection_key();
     let snapshot = service
         .cloud_library_snapshot()
         .await
         .map_err(|error| rgsm_core::services::cloud_error_message(&error))?;
     if let Ok(mut cache) = CACHE.lock() {
         let entry = current_entry(&mut cache);
+        if origin.is_none() || entry.connection != origin {
+            return Err(rust_i18n::t!("error.cloud_library_changed").to_string());
+        }
         entry.snapshot = Some(snapshot);
         entry.checked_at = Some(now_millis());
         entry.failure = None;
