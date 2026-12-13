@@ -6,6 +6,7 @@ import {
   localArchivePath,
   cloudPaths,
   expectDeviceHead,
+  liveSnapshotState,
   readJson,
 } from './support/cloud-assertions';
 import { readSave, seedEmptyCloudWithLocalGame, writeSave } from './support/cloud-fixture';
@@ -50,8 +51,17 @@ for (const mode of ['Manual', 'Multi-device Sync'] as const) {
       await writeSave(seeded.deviceA, 'branch-a\n');
       await writeSave(seeded.deviceB, 'branch-b\n');
       await createSnapshotViaApi(session.hostA, 'A branch');
-      await createSnapshotViaApi(session.hostB, 'B branch');
       const aBranch = await latestSnapshotId(session.hostA, 'A branch');
+      // Snapshot creation returns before publication. Let A finish its manifest
+      // writes before B publishes its independent branch.
+      await expect(async () => {
+        const manifest = await readJson(cloudPaths(seeded.cloudRoot).manifest);
+        expectDeviceHead(manifest, DEVICE_A_ID, aBranch);
+        expect(liveSnapshotState(manifest, aBranch).cloud_archive_verified).toBe(
+          mode === 'Multi-device Sync'
+        );
+      }).toPass({ timeout: 20_000 });
+      await createSnapshotViaApi(session.hostB, 'B branch');
       const bBranch = await latestSnapshotId(session.hostB, 'B branch');
       // Uploads preserve the local archive name, including unpublished snapshots.
       const cloudDirectory = join(seeded.cloudRoot, 'v2', 'archives', STORAGE_KEY);
