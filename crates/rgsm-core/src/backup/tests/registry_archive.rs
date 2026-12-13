@@ -73,7 +73,9 @@ mod tests {
                     ZipWriter::new(File::create(temp.path().join(format!("{date}.zip")))?);
                 writer.start_file(format!("0/{filename}"), SimpleFileOptions::default())?;
                 writer.write_all(&bytes)?;
-                writer.set_comment(ArchiveMeta::new(CompressionPreset::Standard).to_comment());
+                writer
+                    .set_comment(ArchiveMeta::new(CompressionPreset::Standard).to_comment())
+                    .unwrap();
                 writer.finish()?;
                 decompress_from_file(
                     &[build_registry_save_unit_with_id(&target_path, 0)],
@@ -245,7 +247,9 @@ mod tests {
                 SimpleFileOptions::default().compression_method(zip::CompressionMethod::Bzip2),
             )?;
             zip_writer.write_all(&serde_json::to_vec_pretty(&legacy_data)?)?;
-            zip_writer.set_comment(ArchiveMeta::new(CompressionPreset::Standard).to_comment());
+            zip_writer
+                .set_comment(ArchiveMeta::new(CompressionPreset::Standard).to_comment())
+                .unwrap();
             zip_writer.finish()?;
 
             let save_units = [build_registry_save_unit_with_id(&reg_path, 0)];
@@ -312,7 +316,9 @@ mod tests {
             zip_writer.write_all(&serialize_reg_file(&reg_data)?)?;
             zip_writer.start_file("0/registry.json", options)?;
             zip_writer.write_all(&serde_json::to_vec_pretty(&legacy_data)?)?;
-            zip_writer.set_comment(ArchiveMeta::new(CompressionPreset::Standard).to_comment());
+            zip_writer
+                .set_comment(ArchiveMeta::new(CompressionPreset::Standard).to_comment())
+                .unwrap();
             zip_writer.finish()?;
 
             let save_units = [build_registry_save_unit_with_id(&reg_path, 0)];

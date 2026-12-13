@@ -26,7 +26,7 @@ fn snapshot(path: &Path, format: ArchiveFormat) -> Snapshot {
 
 fn zip(path: &Path, comment: &str, name: &str, bytes: &[u8]) {
     let mut writer = zip::ZipWriter::new(fs::File::create(path).unwrap());
-    writer.set_comment(comment);
+    writer.set_comment(comment).unwrap();
     writer
         .start_file(name, zip::write::SimpleFileOptions::default())
         .unwrap();
@@ -209,7 +209,9 @@ fn same_name_v2_entries_keep_separate_contents_and_save_unit_ids() {
     let old = temp.path().join("old.zip");
     let new = temp.path().join("new.7z");
     let mut writer = zip::ZipWriter::new(fs::File::create(&old).unwrap());
-    writer.set_comment(ArchiveMeta::new(CompressionPreset::Standard).to_comment());
+    writer
+        .set_comment(ArchiveMeta::new(CompressionPreset::Standard).to_comment())
+        .unwrap();
     for (id, content) in [(7, "first-progress"), (9, "second-progress")] {
         writer
             .start_file(
@@ -334,7 +336,9 @@ fn registry_migration_roundtrip(with_reg: bool) {
         let mut fallback = registry.clone();
         fallback.entries[0].values.clear();
         let mut writer = zip::ZipWriter::new(fs::File::create(&old).unwrap());
-        writer.set_comment(ArchiveMeta::new(CompressionPreset::Standard).to_comment());
+        writer
+            .set_comment(ArchiveMeta::new(CompressionPreset::Standard).to_comment())
+            .unwrap();
         writer
             .start_file("7/registry.json", zip::write::SimpleFileOptions::default())
             .unwrap();

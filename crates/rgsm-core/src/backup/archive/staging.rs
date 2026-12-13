@@ -86,7 +86,7 @@ fn extract_zip(path: &Path, destination: &Path) -> Result<(), ArchiveMigrationEr
                 "symbolic link in archive".into(),
             ));
         }
-        let path = target(destination, entry.name(), &mut names)?;
+        let path = target(destination, &entry.name().map_err(invalid)?, &mut names)?;
         let time = entry.last_modified().map(|time| {
             filetime::FileTime::from_system_time(zip_datetime_to_system_time(time, version))
         });

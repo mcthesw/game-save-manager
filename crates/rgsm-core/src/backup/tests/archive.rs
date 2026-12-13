@@ -90,7 +90,7 @@ mod tests {
 
         for i in 0..zip_archive.len() {
             let mut file = zip_archive.by_index(i)?;
-            let outpath = extract_dir.join(file.name());
+            let outpath = extract_dir.join(file.name().unwrap().as_ref());
 
             if let Some(parent) = outpath.parent() {
                 fs::create_dir_all(parent)?;
@@ -170,7 +170,7 @@ mod tests {
 
         for i in 0..zip_archive.len() {
             let mut file = zip_archive.by_index(i)?;
-            let outpath = extract_dir.join(file.name());
+            let outpath = extract_dir.join(file.name().unwrap().as_ref());
 
             if file.is_dir() {
                 fs::create_dir_all(&outpath)?;
@@ -467,7 +467,7 @@ mod tests {
         let zip_file = File::open(&zip_path)?;
         let mut archive = zip::ZipArchive::new(zip_file)?;
         let entry_names: Vec<String> = (0..archive.len())
-            .map(|i| archive.by_index(i).unwrap().name().to_string())
+            .map(|i| archive.by_index(i).unwrap().name().unwrap().into_owned())
             .collect();
         assert!(
             entry_names.iter().any(|n| n == "0/save.dat"),
@@ -577,7 +577,7 @@ mod tests {
         let zip_file = File::open(&zip_path)?;
         let mut archive = zip::ZipArchive::new(zip_file)?;
         let entry_names: Vec<String> = (0..archive.len())
-            .map(|i| archive.by_index(i).unwrap().name().to_string())
+            .map(|i| archive.by_index(i).unwrap().name().unwrap().into_owned())
             .collect();
 
         assert!(entry_names.iter().any(|n| n == "0/enabled.dat"));

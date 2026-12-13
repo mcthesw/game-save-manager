@@ -44,7 +44,10 @@ pub(super) fn read_flat_zip_manifest(
             let entry = zip
                 .by_index(index)
                 .map_err(|error| ArchiveMigrationError::Invalid(error.to_string()))?;
-            let name = entry.name().trim_end_matches('/');
+            let name = entry
+                .name()
+                .map_err(|error| ArchiveMigrationError::Invalid(error.to_string()))?;
+            let name = name.trim_end_matches('/');
             super::portable::validate_relative_name(name)?;
             if !seen.insert(name.to_string()) {
                 return Err(ArchiveMigrationError::Invalid("duplicate entry".into()));

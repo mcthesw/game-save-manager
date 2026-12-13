@@ -477,7 +477,9 @@ fn is_environment_failure(error: &ArchiveMigrationError) -> bool {
     fn file(error: &BackupFileError) -> bool {
         match error {
             BackupFileError::CreateFileFailed(error) => io(error),
-            BackupFileError::Zip(zip::result::ZipError::Io(error)) => io(error),
+            BackupFileError::Zip(error) => {
+                matches!(error.as_ref(), zip::result::ZipError::Io(inner) if io(inner))
+            }
             BackupFileError::Unexpected(error) => chain(error),
             _ => false,
         }
