@@ -164,7 +164,13 @@ export async function uploadSnapshot(page: Page, snapshotId: string): Promise<vo
   // Read one positive state: a refresh gap must not be mistaken for completion.
   const action = await upload.or(uploaded).first().getAttribute('aria-label', { timeout: 30_000 });
   if (action === 'Upload to cloud') {
-    await upload.click();
+    // The background transfer may finish between reading the label and
+    // clicking. Accept that race only when this exact row now has a cloud copy.
+    try {
+      await upload.click({ timeout: 2_000 });
+    } catch (error) {
+      if (!(await uploaded.isVisible())) throw error;
+    }
   }
   await expect(uploaded).toBeVisible({ timeout: 30_000 });
 }
