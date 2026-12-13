@@ -18,7 +18,7 @@ use crate::cloud_sync::v2::{
     JoinGameDecision, KeepLocalProgressError, LocalArchiveEvictionError, ManifestRepositoryError,
     MaterializationError, MaterializationOutcome, MaterializationPreview, SharedGameDeletionError,
     SharedLibraryRepositoryError, SnapshotDeletionLifecycleError, SnapshotReconcilePolicy,
-    SnapshotSyncCoordinator, SnapshotSyncError, V2ConflictReview,
+    SnapshotSyncCoordinator, SnapshotSyncError, V2ConflictReview, with_read_round,
 };
 use crate::cloud_sync::{CloudBackendCheckReport, CloudSyncSessionConfig};
 use crate::config::{
@@ -350,8 +350,7 @@ impl ServiceContext {
             .await?;
         activate_cloud_namespace_v2(&shared_library, &device_profile, &descriptor.library_id)?;
         crate::config::replace_shared_library(&shared_library, &seeded)?;
-        self.publish_enabled_local_progress(&CancellationToken::new())
-            .await?;
+        with_read_round(self.publish_enabled_local_progress(&CancellationToken::new())).await?;
         Ok(CloudLibraryStatus::Active {
             game_count: shared_library.games.len(),
         })
@@ -406,8 +405,7 @@ impl ServiceContext {
             &joined.device_profile,
             &joined.library_id,
         )?;
-        self.publish_enabled_local_progress(&CancellationToken::new())
-            .await?;
+        with_read_round(self.publish_enabled_local_progress(&CancellationToken::new())).await?;
         Ok(CloudLibraryJoinOutcome::Active {
             game_count: joined.shared_library.games.len(),
         })
