@@ -66,15 +66,35 @@ fn current_entry(cache: &mut Option<Entry>) -> &mut Entry {
 }
 
 /// Call inside the reconciliation round whose reads it reuses.
-pub async fn store(app: &AppHandle) -> Result<(), String> {
+pub async fn refresh(
+    app: &AppHandle,
+    changed: Option<&std::collections::BTreeSet<String>>,
+) -> Result<rgsm_core::cloud_sync::v2::CloudArchiveLibraryView, String> {
     let service = rgsm_core::services::ServiceContext::new(
         app.state::<crate::hooks::HookPipelineState>().snapshot(),
     );
     let origin = connection_key();
+    // A local edit should not list every device. Full refreshes update the roster.
+    let cached_devices = changed.and_then(|_| {
+        let cache = CACHE.lock().ok()?;
+        let entry = cache.as_ref()?;
+        if origin.is_none() || entry.connection != origin {
+            return None;
+        }
+        let snapshot = entry.snapshot.as_ref()?;
+        Some((
+            snapshot.library.library_id.clone(),
+            snapshot.device_profiles.clone(),
+        ))
+    });
     let snapshot = service
-        .cloud_library_snapshot()
+        .cloud_library_snapshot(cached_devices)
         .await
         .map_err(|error| rgsm_core::services::cloud_error_message(&error))?;
+    // Progress and the UI must observe the same snapshot. Building two views
+    // would reopen every managed game's local snapshot index twice.
+    crate::remote_progress::refresh(app, &service, &snapshot.library, changed).await;
+    let view = snapshot.library.clone();
     if let Ok(mut cache) = CACHE.lock() {
         let entry = current_entry(&mut cache);
         if origin.is_none() || entry.connection != origin {
@@ -84,7 +104,7 @@ pub async fn store(app: &AppHandle) -> Result<(), String> {
         entry.checked_at = Some(now_millis());
         entry.failure = None;
     }
-    Ok(())
+    Ok(view)
 }
 
 /// A check found the cloud unchanged: the cached state is still current.

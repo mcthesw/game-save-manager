@@ -1,10 +1,7 @@
 //! Application orchestration for progress reminders; the notice book owns deduplication.
 use std::{collections::BTreeSet, sync::Mutex};
 
-use rgsm_core::{
-    cloud_sync::v2::CloudArchiveLibraryView,
-    services::{CloudLibraryServiceError, ServiceContext},
-};
+use rgsm_core::{cloud_sync::v2::CloudArchiveLibraryView, services::ServiceContext};
 use tauri::{AppHandle, Manager};
 
 use crate::progress_notices::{PendingProgress, ProgressNoticeBook, should_notify};
@@ -27,8 +24,9 @@ impl RemoteProgressState {
 pub async fn refresh(
     app: &AppHandle,
     service: &ServiceContext,
-) -> Result<CloudArchiveLibraryView, CloudLibraryServiceError> {
-    let view = service.cloud_archive_library().await?;
+    view: &CloudArchiveLibraryView,
+    changed: Option<&BTreeSet<String>>,
+) {
     let eligible = view
         .games
         .iter()
@@ -40,12 +38,15 @@ pub async fn refresh(
         })
         .map(|game| game.game_id.clone())
         .collect::<BTreeSet<_>>();
-    let reviews = if eligible.is_empty() {
+    let inspect: Vec<_> = eligible
+        .iter()
+        .filter(|id| changed.is_none_or(|ids| ids.contains(*id)))
+        .cloned()
+        .collect();
+    let reviews = if inspect.is_empty() {
         Ok(Default::default())
     } else {
-        service
-            .review_v2_games_progress(&eligible.iter().cloned().collect::<Vec<_>>())
-            .await
+        service.review_v2_games_progress(&inspect).await
     };
     let state = app.state::<RemoteProgressState>();
     let window_focused = app.get_webview_window("main").is_some_and(|window| {
@@ -86,7 +87,6 @@ pub async fn refresh(
             rust_i18n::t!("sync_settings.archives.progress.background_notice"),
         );
     }
-    Ok(view)
 }
 
 pub fn defer(app: &AppHandle, ids: &[String]) -> PendingProgress {

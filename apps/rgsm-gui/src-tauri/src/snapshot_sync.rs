@@ -42,16 +42,7 @@ pub async fn refresh(
                     crate::cloud_library_cache::record_failure(error);
                 }
                 synced.map_err(|error| rgsm_core::services::cloud_error_message(&error))?;
-                let view = crate::remote_progress::refresh(
-                    app,
-                    &rgsm_core::services::ServiceContext::new(
-                        app.state::<crate::hooks::HookPipelineState>().snapshot(),
-                    ),
-                )
-                .await
-                .map_err(|error| rgsm_core::services::cloud_error_message(&error))?;
-                crate::cloud_library_cache::store(app).await?;
-                Ok(view)
+                crate::cloud_library_cache::refresh(app, None).await
             })
             .await
         })
@@ -288,13 +279,9 @@ async fn reconcile_once(
             outcome.uploaded
         );
     }
-    let service = rgsm_core::services::ServiceContext::new(
-        app.state::<crate::hooks::HookPipelineState>().snapshot(),
-    );
-    if let Err(error) = crate::remote_progress::refresh(app, &service).await {
-        warn!("Remote progress refresh failed: {error}");
-    }
-    if let Err(error) = crate::cloud_library_cache::store(app).await {
+    if let Err(error) =
+        crate::cloud_library_cache::refresh(app, changes.map(|change| &change.games)).await
+    {
         warn!("Cloud library state refresh failed: {error}");
         crate::http::emit(app, "cloud-metadata-changed", &false);
         return false;
