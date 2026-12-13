@@ -9,7 +9,7 @@ a separate hosted directory and account dependency. Accessing configuration
 through that connection does not make the code itself a configuration backup,
 and encoding alone does not protect any credentials it contains.
 
-For 1.9, codes contain the necessary connection credentials without an extra
+Codes contain the necessary connection credentials without an extra
 decryption password. Export and import explicitly warn that anyone holding a
 code may obtain the storage permissions of those credentials; codes and secrets
 must not appear in logs or error details. Import previews the destination and
