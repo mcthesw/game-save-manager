@@ -23,7 +23,7 @@ pub async fn refresh(
         .inner()
         .clone();
     state
-        .run_sync(|cancellation| async move {
+        .run_sync(|cancellation, _| async move {
             rgsm_core::cloud_sync::v2::with_read_round(async {
                 let before = ConfigFingerprint::capture();
                 let synced = crate::transfer_job::track(
@@ -60,7 +60,7 @@ async fn run(app: AppHandle, state: CloudOperationState) {
     let app = &app;
     let operations = &operations;
     state
-        .run_sync(|cancellation| async move {
+        .run_sync(|cancellation, _| async move {
             let Some(_operation) = operations.begin() else {
                 return;
             };
@@ -122,24 +122,28 @@ async fn run(app: AppHandle, state: CloudOperationState) {
         ) {
             continue;
         }
-        let changes = state.take_changes();
+        pending = false;
         let due = last_run.elapsed() >= poll_interval;
-        if changes.is_empty() && !due {
-            pending = false;
-            continue;
-        }
-        let targeted = !due && !changes.full;
-        let requested = !changes.is_empty();
-        let succeeded = state
-            .run_sync(|cancellation| async move {
-                let Some(_operation) = operations.begin() else {
-                    return true;
-                };
-                run_reconciliation(app, &cancellation, !requested, targeted.then_some(&changes))
-                    .await
+        let result = state
+            .run_sync(|cancellation, changes| async move {
+                if changes.is_empty() && !due {
+                    return None;
+                }
+                let _operation = operations.begin()?;
+                let targeted = !due && !changes.full;
+                let succeeded = run_reconciliation(
+                    app,
+                    &cancellation,
+                    changes.is_empty(),
+                    targeted.then_some(&changes),
+                )
+                .await;
+                Some((targeted, succeeded))
             })
-            .await
-            .unwrap_or(true);
+            .await;
+        let Some((targeted, succeeded)) = result.flatten() else {
+            continue;
+        };
         failures = if succeeded {
             0
         } else {
@@ -148,7 +152,6 @@ async fn run(app: AppHandle, state: CloudOperationState) {
         if !targeted {
             last_run = Instant::now();
         }
-        pending = false;
     }
 }
 
@@ -297,27 +300,23 @@ async fn reconcile_once(
 pub async fn flush_on_exit(state: CloudOperationState) {
     let _ = tokio::time::timeout(
         Duration::from_secs(3),
-        state.run_sync(|token| {
-            let state = state.clone();
-            async move {
-                let edits = state.take_changes();
-                if edits.is_empty()
-                    || rgsm_core::cloud_sync::rate_limit::rate_limit_remaining().is_some()
-                    || !matches!(
-                        rgsm_core::services::v2_snapshot_sync_poll_minutes(),
-                        Ok(Some(_))
-                    )
-                {
-                    return;
-                }
-                let result = if edits.full {
-                    rgsm_core::services::run_v2_snapshot_sync_once(&token).await
-                } else {
-                    rgsm_core::services::sync_changed_games(&token, &edits.games).await
-                };
-                if let Err(error) = result {
-                    warn!("Sync deferred until next startup: {error}");
-                }
+        state.run_sync(|token, edits| async move {
+            if edits.is_empty()
+                || rgsm_core::cloud_sync::rate_limit::rate_limit_remaining().is_some()
+                || !matches!(
+                    rgsm_core::services::v2_snapshot_sync_poll_minutes(),
+                    Ok(Some(_))
+                )
+            {
+                return;
+            }
+            let result = if edits.full {
+                rgsm_core::services::run_v2_snapshot_sync_once(&token).await
+            } else {
+                rgsm_core::services::sync_changed_games(&token, &edits.games).await
+            };
+            if let Err(error) = result {
+                warn!("Sync deferred until next startup: {error}");
             }
         }),
     )

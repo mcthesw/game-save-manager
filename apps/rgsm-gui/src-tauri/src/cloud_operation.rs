@@ -99,9 +99,11 @@ impl CloudOperationState {
             .expect("sync cancellation lock") = CancellationToken::new();
     }
 
+    /// Claim pending edits only after entering the cloud operation. A full
+    /// refresh covers them too. Edits made while it runs stay queued.
     pub async fn run_sync<T, F, Fut>(&self, operation: F) -> Option<T>
     where
-        F: FnOnce(CancellationToken) -> Fut,
+        F: FnOnce(CancellationToken, Changes) -> Fut,
         Fut: Future<Output = T>,
     {
         let _guard = self.operation_lock.lock().await;
@@ -113,7 +115,7 @@ impl CloudOperationState {
         tokio::select! {
             biased;
             _ = cancellation.cancelled() => None,
-            result = operation(cancellation.clone()) => Some(result),
+            result = async { operation(cancellation.clone(), self.take_changes()).await } => Some(result),
         }
     }
 }
@@ -154,11 +156,17 @@ mod tests {
                 .await
                 .is_err()
         );
-        state
-            .run_sync(|_| async {
-                state.request_sync();
+        let claimed = state
+            .run_sync(|_, changes| async {
+                state.request_game("new");
+                changes
             })
-            .await;
+            .await
+            .unwrap();
+        assert!(claimed.full);
+        let remaining = state.take_changes();
+        assert!(!remaining.full);
+        assert_eq!(remaining.games, BTreeSet::from(["new".into()]));
         tokio::time::timeout(Duration::from_millis(50), state.requested())
             .await
             .unwrap();
@@ -171,7 +179,7 @@ mod tests {
         let (started, ready) = oneshot::channel();
         let task = tokio::spawn(async move {
             worker
-                .run_sync(|_| async {
+                .run_sync(|_, _| async {
                     started.send(()).unwrap();
                     std::future::pending::<()>().await;
                 })
@@ -186,7 +194,7 @@ mod tests {
         state.reset_sync();
         let mut ran = false;
         state
-            .run_sync(|_| async {
+            .run_sync(|_, _| async {
                 ran = true;
             })
             .await;
