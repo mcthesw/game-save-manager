@@ -129,7 +129,13 @@ impl<T: CloudLibraryTransport> CloudLibraryJoin<T> {
         confirmed_replacements: bool,
     ) -> Result<CloudLibraryJoinResult, CloudLibraryJoinError> {
         let joined = self
-            .update_definitions(local, local_profile, decisions, confirmed_replacements)
+            .update_definitions(
+                local,
+                local_profile,
+                decisions,
+                confirmed_replacements,
+                None,
+            )
             .await?;
         let profile_path = device_profile_path(&joined.device_profile.device.id);
         self.write_verified(
@@ -141,48 +147,44 @@ impl<T: CloudLibraryTransport> CloudLibraryJoin<T> {
     }
 
     /// Select whole definitions without publishing unrelated local Device settings.
-    pub async fn update_definitions(
+    pub(crate) async fn update_definitions(
         &self,
         local: &SharedLibrary,
         local_profile: &DeviceProfile,
         decisions: &[JoinGameDecision],
         confirmed_replacements: bool,
+        connected_library_id: Option<&str>,
     ) -> Result<CloudLibraryJoinResult, CloudLibraryJoinError> {
         let _guard = JOIN_WRITER_LOCK.lock().await;
         validate_decisions(local, decisions, confirmed_replacements)?;
 
-        for _ in 0..self.max_attempts {
-            let (descriptor, latest) = self.load_supported().await?;
-            let accepted = apply_decisions(local, latest.clone(), decisions)?;
-            let expected = serde_json::to_vec_pretty(&accepted)?;
-            if decisions
-                .iter()
-                .any(|decision| decision.action != JoinGameAction::KeepCloud)
-            {
-                if let Some(operator) = self.transport.shared_operator() {
-                    super::SharedLibraryRepository::new(operator.clone(), self.max_attempts)
-                        .compare_replace(&latest, &accepted)
-                        .await?;
-                } else {
-                    self.transport.write(SHARED_LIBRARY_PATH, &expected).await?;
-                    if self.transport.read(SHARED_LIBRARY_PATH).await?.as_deref()
-                        != Some(expected.as_slice())
-                    {
-                        continue;
-                    }
-                }
-            }
-
-            let profile = local_profile.for_managed_games_in(&accepted);
-            return Ok(CloudLibraryJoinResult {
-                library_id: descriptor.library_id,
-                shared_library: accepted,
-                device_profile: profile,
-            });
+        let (descriptor, latest) = self.load_supported().await?;
+        if connected_library_id.is_some_and(|id| descriptor.library_id != id) {
+            return Err(super::SharedLibraryRepositoryError::Stale.into());
         }
-        Err(CloudLibraryJoinError::WriteVerificationFailed {
-            path: SHARED_LIBRARY_PATH.to_string(),
-            attempts: self.max_attempts,
+        let mut accepted = apply_decisions(local, latest.clone(), decisions)?;
+        if decisions
+            .iter()
+            .all(|decision| decision.action == JoinGameAction::KeepCloud)
+        {
+            // A read-only choice must preserve the observed order.
+            accepted = latest;
+        } else if accepted != latest {
+            if let Some(operator) = self.transport.shared_operator() {
+                super::SharedLibraryRepository::new(operator.clone(), self.max_attempts)
+                    .compare_replace(&latest, &accepted)
+                    .await?;
+            } else {
+                self.transport
+                    .write(SHARED_LIBRARY_PATH, &serde_json::to_vec_pretty(&accepted)?)
+                    .await?;
+            }
+        }
+        let profile = local_profile.for_managed_games_in(&accepted);
+        Ok(CloudLibraryJoinResult {
+            library_id: descriptor.library_id,
+            shared_library: accepted,
+            device_profile: profile,
         })
     }
 
