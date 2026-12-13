@@ -3,6 +3,15 @@ packages:
   - 'apps/rgsm-docs'
 
 overrides:
+  'css-what@6': 8.1.0
+  'minimatch@10': 11.0.12
+  # Docusaurus 3.10.2 still pulls in SockJS and the older worker pool.
+  '@docusaurus/core@3.10.2>webpack-dev-server': 6.2.1
+  '@docusaurus/core@3.10.2>tinypool': 2.1.2
+  # The docs bundler's copy and CSS plugins depend on the affected 6.x line.
+  'serialize-javascript@6': 7.1.3
+  # The API generator pins an older cross-spawn release.
+  '@hey-api/shared@0.5.0>cross-spawn': 7.1.2
   # The OpenAPI parser pins an affected js-yaml release.
   'js-yaml@>=4.0.0 <4.3.2': 4.3.2
 
