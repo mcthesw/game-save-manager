@@ -494,7 +494,7 @@ pub async fn set_config(
     {
         app_handle
             .state::<crate::cloud_operation::CloudOperationState>()
-            .request_preferences();
+            .request_library();
     }
     rebuild_pipeline_and_fire_config_saved(&app_handle, saved, HookSource::UserManual).await;
     Ok(())
@@ -1037,7 +1037,7 @@ pub async fn set_snapshot_description(
     if result.cloud_sync_pending {
         app_handle
             .state::<crate::cloud_operation::CloudOperationState>()
-            .request_sync();
+            .request_game(&game.storage_key);
     }
     Ok(result)
 }

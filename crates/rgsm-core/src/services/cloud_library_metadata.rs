@@ -10,7 +10,9 @@ use super::{CloudLibraryServiceError, cloud_library_target::bound_v2_operator};
 
 /// Publish per-game local edits and accept remote definitions. No local store
 /// guard is held across network I/O; the final merge reads current local state.
-pub(super) async fn refresh_shared_library() -> Result<(), CloudLibraryServiceError> {
+pub(super) async fn refresh_shared_library(
+    changed: Option<&std::collections::BTreeSet<String>>,
+) -> Result<(), CloudLibraryServiceError> {
     let (_, profile, local_state) = cloud_bootstrap_inputs()?;
     if local_state.cloud_namespace_generation != CloudNamespaceGeneration::V2 {
         return Ok(());
@@ -56,7 +58,8 @@ pub(super) async fn refresh_shared_library() -> Result<(), CloudLibraryServiceEr
         }
     }
     for (id, policy) in &local_state.pending_policy {
-        if let Some(request) = &policy.retention
+        if changed.is_none_or(|ids| ids.contains(id))
+            && let Some(request) = &policy.retention
             && !registry.deleted_games.contains_key(id)
             && !local_state.pending_game_metadata.contains_key(id)
             && !local_state.is_local_game(id)
@@ -83,8 +86,12 @@ pub(super) async fn refresh_shared_library() -> Result<(), CloudLibraryServiceEr
         accepted = repository.compare_replace(&remote, &accepted).await?;
     }
     // Idempotent after an interrupted publication, including an empty new Game.
-    if !completed.is_empty() {
-        let ids = completed.clone();
+    let ids = completed
+        .iter()
+        .filter(|id| local_state.pending_game_metadata[*id].base.is_none())
+        .cloned()
+        .collect::<Vec<_>>();
+    if !ids.is_empty() {
         CloudManifestRepository::new(operator.clone(), CLOUD_MANIFEST_PATH, 3)
             .mutate(move |manifest| {
                 for id in &ids {

@@ -15,11 +15,18 @@ pub struct SnapshotSyncTarget {
 /// Application-supplied wakeup only: no network I/O belongs in a local operation hook.
 pub struct V2SnapshotSyncHook {
     request: Arc<dyn Fn(&str) + Send + Sync>,
+    request_library: Arc<dyn Fn() + Send + Sync>,
 }
 
 impl V2SnapshotSyncHook {
-    pub(crate) fn new(request: Arc<dyn Fn(&str) + Send + Sync>) -> Self {
-        Self { request }
+    pub(crate) fn new(
+        request: Arc<dyn Fn(&str) + Send + Sync>,
+        request_library: Arc<dyn Fn() + Send + Sync>,
+    ) -> Self {
+        Self {
+            request,
+            request_library,
+        }
     }
 
     fn changed(&self, source: &HookSource, game: &crate::backup::Game) {
@@ -39,13 +46,13 @@ impl LifecycleHook for V2SnapshotSyncHook {
     }
     async fn on_game_added(&self, ctx: &super::GameAddedCtx) -> Result<()> {
         if ctx.source != HookSource::CloudSync {
-            (self.request)(&ctx.game.storage_key);
+            (self.request_library)();
         }
         Ok(())
     }
     async fn on_game_updated(&self, ctx: &super::GameUpdatedCtx) -> Result<()> {
-        if ctx.source != HookSource::CloudSync {
-            (self.request)(&ctx.game.storage_key);
+        if ctx.source != HookSource::CloudSync && ctx.shared_definition_changed {
+            (self.request_library)();
         }
         Ok(())
     }
@@ -64,13 +71,36 @@ mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
+    #[tokio::test]
+    async fn device_only_game_edits_do_not_wake_the_cloud() {
+        let hook = V2SnapshotSyncHook::new(
+            Arc::new(|_| panic!("unexpected snapshot sync")),
+            Arc::new(|| panic!("unexpected library sync")),
+        );
+        let game = serde_json::from_value(serde_json::json!({
+            "name":"game","storage_key":"game","save_paths":[], "cloud_sync_enabled":true
+        }))
+        .unwrap();
+        hook.on_game_updated(&super::super::GameUpdatedCtx {
+            source: HookSource::UserManual,
+            shared_definition_changed: false,
+            config: Default::default(),
+            game,
+        })
+        .await
+        .unwrap();
+    }
+
     #[test]
     fn local_changes_only_signal_and_cloud_changes_do_not_loop() {
         let requests = Arc::new(AtomicUsize::new(0));
         let recorder = requests.clone();
-        let hook = V2SnapshotSyncHook::new(Arc::new(move |_| {
-            recorder.fetch_add(1, Ordering::SeqCst);
-        }));
+        let hook = V2SnapshotSyncHook::new(
+            Arc::new(move |_| {
+                recorder.fetch_add(1, Ordering::SeqCst);
+            }),
+            Arc::new(|| panic!("unexpected library sync")),
+        );
         let mut game: crate::backup::Game = serde_json::from_value(
             serde_json::json!({"name":"game", "storage_key":"game", "save_paths":[]}),
         )

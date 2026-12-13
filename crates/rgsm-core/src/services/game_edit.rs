@@ -66,7 +66,7 @@ impl ServiceContext {
         } else {
             Vec::new()
         };
-        let ((existed, game), config) = crate::config::edit_config(|config| {
+        let ((previous, game), config) = crate::config::edit_config(|config| {
             apply_device_variables(config, variables)?;
             let index = storage_key
                 .map(|key| {
@@ -105,11 +105,17 @@ impl ServiceContext {
             } else {
                 crate::backup::create_game_backup_with_reserved_keys(draft, config, &reserved_keys)?
             };
-            Ok((previous.is_some(), saved))
+            Ok((previous, saved))
         })?;
-        if existed {
+        if let Some(previous) = previous {
+            let shared_definition_changed = crate::config::SharedGame::from(&previous)
+                != crate::config::SharedGame::from(&game)
+                && crate::config::cloud_bootstrap_inputs().is_ok_and(|(_, _, state)| {
+                    state.pending_game_metadata.contains_key(&game.storage_key)
+                });
             self.pipeline()
                 .fire_game_updated(&GameUpdatedCtx {
+                    shared_definition_changed,
                     config,
                     source,
                     game: game.clone(),

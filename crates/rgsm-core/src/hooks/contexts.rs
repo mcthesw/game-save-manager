@@ -63,6 +63,7 @@ pub struct GameAddedCtx {
 
 #[allow(dead_code)]
 pub struct GameUpdatedCtx {
+    pub shared_definition_changed: bool,
     pub config: Config,
     pub source: HookSource,
     pub game: Game,

@@ -41,11 +41,12 @@ struct SnapshotSyncRuntime {
 
 pub fn build_v2_snapshot_sync_hook(
     request: Arc<dyn Fn(&str) + Send + Sync>,
+    request_library: Arc<dyn Fn() + Send + Sync>,
 ) -> Result<Option<V2SnapshotSyncHook>, SnapshotSyncServiceError> {
     let (_, _, state) = cloud_bootstrap_inputs()?;
     Ok(
         (state.cloud_namespace_generation == CloudNamespaceGeneration::V2)
-            .then(|| V2SnapshotSyncHook::new(request)),
+            .then(|| V2SnapshotSyncHook::new(request, request_library)),
     )
 }
 
@@ -77,7 +78,7 @@ async fn run_round(
         {
             return Ok(None);
         }
-        match run_full_round(cancellation, None).await {
+        match reconcile_round(cancellation, None).await {
             Ok(outcome) => {
                 if let Some(probe) = probe {
                     probe.record().await;
@@ -93,25 +94,29 @@ async fn run_round(
     .await
 }
 
-/// A local change must not issue per-game requests for unrelated games.
+/// Only games with snapshot or policy work need their catalogs reconciled.
+/// An empty set publishes library edits without starting transfers.
 /// This pass never advances the full-library polling checkpoint.
 pub async fn sync_changed_games(
     cancellation: &CancellationToken,
     games: &BTreeSet<String>,
 ) -> Result<SnapshotReconciliationOutcome, SnapshotSyncServiceError> {
     forget_last_round();
-    with_read_round(run_full_round(cancellation, Some(games))).await
+    with_read_round(reconcile_round(cancellation, Some(games))).await
 }
 
-async fn run_full_round(
+async fn reconcile_round(
     cancellation: &CancellationToken,
     changed: Option<&BTreeSet<String>>,
 ) -> Result<SnapshotReconciliationOutcome, SnapshotSyncServiceError> {
     super::game_deletion::converge_local_deleted_games().await?;
-    super::cloud_library_metadata::refresh_shared_library().await?;
-    let pending_error = resume_enables(cancellation).await?;
-    super::snapshot_description::refresh_snapshot_descriptions().await?;
-    let Some(runtime) = load_runtime()? else {
+    super::cloud_library_metadata::refresh_shared_library(changed).await?;
+    if changed.is_some_and(BTreeSet::is_empty) {
+        return Ok(Default::default());
+    }
+    let pending_error = resume_enables(cancellation, changed).await?;
+    super::snapshot_description::refresh_snapshot_descriptions(changed).await?;
+    let Some(runtime) = load_runtime(changed)? else {
         return pending_error.map_or_else(|| Ok(SnapshotReconciliationOutcome::default()), Err);
     };
     runtime.target.verify().await.map_err(BackendError::from)?;
@@ -124,7 +129,6 @@ async fn run_full_round(
     let games = runtime
         .targets
         .keys()
-        .filter(|id| changed.is_none_or(|games| games.contains(*id)))
         .map(|game_id| {
             let name = runtime
                 .game_names
@@ -143,6 +147,7 @@ async fn run_full_round(
 
 async fn resume_enables(
     cancellation: &CancellationToken,
+    changed: Option<&BTreeSet<String>>,
 ) -> Result<Option<SnapshotSyncServiceError>, SnapshotSyncServiceError> {
     let (_, profile, state) = cloud_bootstrap_inputs()?;
     let mut failure = None;
@@ -150,7 +155,8 @@ async fn resume_enables(
         let Some(request) = &policy.enable else {
             continue;
         };
-        if state.pending_game_metadata.contains_key(id)
+        if changed.is_some_and(|games| !games.contains(id))
+            || state.pending_game_metadata.contains_key(id)
             || state.is_local_game(id)
             || !profile.games.contains_key(id)
         {
@@ -304,7 +310,7 @@ async fn resume_pending_downloads(
     cancellation: &CancellationToken,
 ) -> Result<usize, SnapshotSyncServiceError> {
     super::game_deletion::converge_local_deleted_games().await?;
-    let Some(runtime) = load_runtime()? else {
+    let Some(runtime) = load_runtime(None)? else {
         return Ok(0);
     };
     if runtime.targets.is_empty() {
@@ -370,7 +376,7 @@ pub fn v2_live_save_sync_targets() -> Result<Vec<LiveSaveSyncTarget>, SnapshotSy
 /// unchanged cloud library make a round a no-op.
 pub(super) fn local_fingerprint() -> Option<u64> {
     let (library, profile, state) = cloud_bootstrap_inputs().ok()?;
-    let runtime = load_runtime().ok()??;
+    let runtime = load_runtime(None).ok()??;
     let mut hasher = DefaultHasher::new();
     serde_json::to_vec(&crate::config::SharedPreferences::capture(
         &library, &profile, &state,
@@ -407,20 +413,22 @@ pub(super) fn local_fingerprint() -> Option<u64> {
     Some(hasher.finish())
 }
 
-fn load_runtime() -> Result<Option<SnapshotSyncRuntime>, SnapshotSyncServiceError> {
+fn load_runtime(
+    changed: Option<&BTreeSet<String>>,
+) -> Result<Option<SnapshotSyncRuntime>, SnapshotSyncServiceError> {
     let (library, profile, local_state) = cloud_bootstrap_inputs()?;
     if local_state.cloud_namespace_generation != CloudNamespaceGeneration::V2 {
         return Ok(None);
     }
-    let mut targets = sync_targets(&profile, &library);
-    targets.retain(|game_id, _| !local_state.local_game_ids().contains(game_id));
+    let mut targets = sync_targets(&profile, &library, changed);
+    let excluded = local_state.local_game_ids();
+    targets.retain(|game_id, _| !excluded.contains(game_id));
     let archive_root = profile
         .local_archive_root
         .as_deref()
         .map(resolve_app_path)
         .ok_or(SnapshotSyncServiceError::StorageLocationRequired)?;
     let target = cloud_library_target(&local_state)?;
-    let excluded = local_state.local_game_ids();
     Ok(Some(SnapshotSyncRuntime {
         target: target.clone(),
         coordinator: SnapshotSyncCoordinator::new(
@@ -444,12 +452,14 @@ fn load_runtime() -> Result<Option<SnapshotSyncRuntime>, SnapshotSyncServiceErro
 fn sync_targets(
     profile: &DeviceProfile,
     library: &crate::config::SharedLibrary,
+    changed: Option<&BTreeSet<String>>,
 ) -> BTreeMap<String, SnapshotSyncTarget> {
     profile
         .games
         .iter()
         .filter_map(|(game_id, settings)| {
-            if !settings.cloud_sync_enabled {
+            if !settings.cloud_sync_enabled || changed.is_some_and(|games| !games.contains(game_id))
+            {
                 return None;
             }
             settings.snapshot_sync_activation_revision.map(|revision| {
@@ -657,6 +667,7 @@ mod tests {
                 schema_version: crate::config::V2_CONFIG_SCHEMA_VERSION,
                 games: Vec::new(),
             },
+            None,
         );
 
         assert_eq!(
@@ -681,6 +692,7 @@ mod tests {
                 schema_version: crate::config::V2_CONFIG_SCHEMA_VERSION,
                 games: Vec::new(),
             },
+            None,
         );
         assert!(resumed["live"].upload_new_archives);
         assert!(profile.games["live"].sync_mode.checks_remote_progress());

@@ -233,6 +233,7 @@ mod tests {
 
     fn make_game_updated_ctx() -> GameUpdatedCtx {
         GameUpdatedCtx {
+            shared_definition_changed: true,
             config: Config::default(),
             source: HookSource::UserManual,
             game: Game {
