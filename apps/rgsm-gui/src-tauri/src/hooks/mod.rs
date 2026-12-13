@@ -59,9 +59,11 @@ pub fn build_builtin_pipeline(app: &AppHandle, config: &Config) -> HookPipeline 
                     .state::<crate::cloud_operation::CloudOperationState>()
                     .inner()
                     .clone();
-                match rgsm_core::services::build_v2_snapshot_sync_hook(Arc::new(move |id| {
-                    state.request_game(id)
-                })) {
+                let library = state.clone();
+                match rgsm_core::services::build_v2_snapshot_sync_hook(
+                    Arc::new(move |id| state.request_game(id)),
+                    Arc::new(move || library.request_library()),
+                ) {
                     Ok(Some(hook)) => hooks.push(Box::new(hook)),
                     Ok(None) => {}
                     Err(error) => warn!(

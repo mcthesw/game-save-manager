@@ -71,7 +71,9 @@ impl ServiceContext {
 }
 
 /// Called inside the existing cloud-operation boundary, by refresh and polling.
-pub(super) async fn refresh_snapshot_descriptions() -> Result<(), CloudLibraryServiceError> {
+pub(super) async fn refresh_snapshot_descriptions(
+    changed: Option<&std::collections::BTreeSet<String>>,
+) -> Result<(), CloudLibraryServiceError> {
     let (_, profile, state) = cloud_bootstrap_inputs()?;
     if state.cloud_namespace_generation != CloudNamespaceGeneration::V2
         || matches!(
@@ -90,7 +92,8 @@ pub(super) async fn refresh_snapshot_descriptions() -> Result<(), CloudLibrarySe
         .games
         .iter()
         .filter(|game| {
-            !state.is_local_game(&game.storage_key)
+            changed.is_none_or(|ids| ids.contains(&game.storage_key))
+                && !state.is_local_game(&game.storage_key)
                 && profile
                     .games
                     .get(&game.storage_key)

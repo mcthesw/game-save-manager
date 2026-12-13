@@ -419,12 +419,12 @@ fn offline_edit_survives_failed_refresh_and_publishes_after_reconnect() {
             "Offline edit"
         );
         assert!(
-            super::super::cloud_library_metadata::refresh_shared_library()
+            super::super::cloud_library_metadata::refresh_shared_library(None)
                 .await
                 .is_err()
         );
         std::fs::write(&path, bytes).unwrap();
-        super::super::cloud_library_metadata::refresh_shared_library()
+        super::super::cloud_library_metadata::refresh_shared_library(None)
             .await
             .unwrap();
         let remote = repo.load().await.unwrap();
@@ -483,7 +483,7 @@ fn metadata_conflict_uses_existing_choice_while_other_games_publish() {
             .unwrap()
             .name = "Remote edit".into();
         repository.compare_replace(&before, &remote).await.unwrap();
-        super::super::cloud_library_metadata::refresh_shared_library()
+        super::super::cloud_library_metadata::refresh_shared_library(None)
             .await
             .unwrap();
         let state = cloud_bootstrap_inputs().unwrap().2;
@@ -572,7 +572,7 @@ fn metadata_conflict_uses_existing_choice_while_other_games_publish() {
             .unwrap()
             .name = "Remote later".into();
         repository.compare_replace(&before, &remote).await.unwrap();
-        super::super::cloud_library_metadata::refresh_shared_library()
+        super::super::cloud_library_metadata::refresh_shared_library(None)
             .await
             .unwrap();
         assert_eq!(
@@ -660,6 +660,15 @@ fn disabled_game_and_retention_requests_survive_an_outage_and_recheck_the_remote
             automatic_snapshots_per_branch: 12,
         });
         std::fs::write(&path, serde_json::to_vec(&remote).unwrap()).unwrap();
+        // A library-only wakeup must not enable downloads for another game.
+        super::super::snapshot_sync::sync_changed_games(&token, &Default::default())
+            .await
+            .unwrap();
+        assert!(
+            cloud_bootstrap_inputs().unwrap().2.pending_policy["ready"]
+                .enable
+                .is_some()
+        );
         super::super::snapshot_sync::run_v2_snapshot_sync_once(&token)
             .await
             .unwrap();
@@ -682,7 +691,7 @@ fn disabled_game_and_retention_requests_survive_an_outage_and_recheck_the_remote
             .set_shared_snapshot_retention("ready", Some(3), true)
             .await
             .unwrap();
-        super::super::cloud_library_metadata::refresh_shared_library()
+        super::super::cloud_library_metadata::refresh_shared_library(None)
             .await
             .unwrap();
         assert!(!status().retention_pending);

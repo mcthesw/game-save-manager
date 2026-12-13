@@ -14,11 +14,11 @@ impl ServiceContext {
         &self,
     ) -> Result<CloudArchiveLibraryView, CloudLibraryServiceError> {
         super::game_deletion::converge_local_deleted_games().await?;
-        super::cloud_library_metadata::refresh_shared_library().await?;
+        super::cloud_library_metadata::refresh_shared_library(None).await?;
         let materializer = self.materializer().await?;
         self.converge_local_tombstone_metadata(&materializer)
             .await?;
-        super::snapshot_description::refresh_snapshot_descriptions().await?;
+        super::snapshot_description::refresh_snapshot_descriptions(None).await?;
         self.cloud_archive_library().await
     }
 

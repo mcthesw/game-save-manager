@@ -63,7 +63,7 @@ impl ServiceContext {
         if state.cloud_namespace_generation == CloudNamespaceGeneration::V2 {
             // A different namespace still needs explicit reconnect confirmation.
             bound_v2_operator(&state).await?;
-            super::cloud_library_metadata::refresh_shared_library().await?;
+            super::cloud_library_metadata::refresh_shared_library(None).await?;
         } else {
             let published = connected_cloud_profile(&library, &profile, &state, &shared_library)?;
             // Registration must succeed before local state starts requiring it.

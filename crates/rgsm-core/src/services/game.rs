@@ -93,6 +93,7 @@ impl ServiceContext {
 
         self.pipeline()
             .fire_game_updated(&GameUpdatedCtx {
+                shared_definition_changed: false,
                 config,
                 source,
                 game: updated_game,
@@ -130,6 +131,7 @@ impl ServiceContext {
 
         self.pipeline()
             .fire_game_updated(&GameUpdatedCtx {
+                shared_definition_changed: false,
                 config,
                 source,
                 game,
@@ -176,6 +178,7 @@ impl ServiceContext {
 
         self.pipeline()
             .fire_game_updated(&GameUpdatedCtx {
+                shared_definition_changed: false,
                 config,
                 source,
                 game: updated_game,
@@ -203,6 +206,7 @@ impl ServiceContext {
         let game = config.games[index].clone();
         self.pipeline()
             .fire_game_updated(&GameUpdatedCtx {
+                shared_definition_changed: false,
                 config,
                 source,
                 game,

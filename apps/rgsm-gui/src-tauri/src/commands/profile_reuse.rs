@@ -82,7 +82,7 @@ pub async fn preferences(
             state
                 .app()
                 .state::<crate::cloud_operation::CloudOperationState>()
-                .request_preferences();
+                .request_library();
         }
     }
     Ok(Json(review))
