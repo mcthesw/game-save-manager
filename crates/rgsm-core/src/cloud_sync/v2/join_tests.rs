@@ -77,10 +77,8 @@ async fn unrelated_cloud_edits_do_not_invalidate_a_reviewed_choice() {
     let reviewed = library(vec![game("same-id", "Cloud", 1)]);
     let review = build_review(&local, &reviewed).unwrap();
     let mut changed = reviewed;
+    // Keep the cloud order even when it differs from storage-key order.
     changed.games.push(game("other-id", "Added later", 3));
-    changed
-        .games
-        .sort_by(|left, right| left.storage_key.cmp(&right.storage_key));
     let join = CloudLibraryJoin::with_transport(transport(&changed), 2);
     let decision = JoinGameDecision {
         selections: None,
@@ -357,6 +355,24 @@ async fn stale_replacement_does_not_write() {
         cloud_fingerprint: review.items[0].cloud_fingerprint.clone(),
         action: JoinGameAction::ReplaceCloud,
     };
+    // A different library can contain the exact same reviewed game.
+    let other = CloudLibraryJoin::with_transport(transport(&reviewed_cloud), 2);
+    assert!(matches!(
+        other
+            .update_definitions(
+                &local,
+                &profile(&local),
+                std::slice::from_ref(&decision),
+                true,
+                Some("22222222-2222-4222-8222-222222222222"),
+            )
+            .await,
+        Err(CloudLibraryJoinError::SharedWrite(
+            crate::cloud_sync::v2::SharedLibraryRepositoryError::Stale
+        ))
+    ));
+    assert!(other.transport.writes.lock().unwrap().is_empty());
+
     let changed_cloud = library(vec![game("game", "Changed Again", 3)]);
     let join = CloudLibraryJoin::with_transport(transport(&changed_cloud), 2);
 

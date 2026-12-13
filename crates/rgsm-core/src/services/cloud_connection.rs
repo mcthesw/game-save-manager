@@ -147,7 +147,13 @@ impl ServiceContext {
             }
         }
         let joined = match CloudLibraryJoin::new(operator.clone(), 3)
-            .update_definitions(&candidates, &profile, decisions, confirmed_replacements)
+            .update_definitions(
+                &candidates,
+                &profile,
+                decisions,
+                confirmed_replacements,
+                state.cloud_library_id.as_deref(),
+            )
             .await
         {
             Ok(joined) => joined,
