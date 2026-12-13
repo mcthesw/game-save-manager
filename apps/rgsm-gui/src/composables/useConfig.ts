@@ -4,7 +4,20 @@ import { shareUnchangedItems } from '../utils/stableCollections';
 import { commands, DEFAULT_CONFIG, type Config, type DeviceGameStatus } from '../api/commands';
 import { $t } from '../i18n';
 
+import type { BackupPreferences } from '../api/generated/types.gen';
 import { configEdits } from '../utils/configEdits';
+
+const sharedSettings = [
+  'add_new_to_favorites',
+  'compression_preset',
+  'confirm_before_apply_latest',
+  'confirm_before_apply_snapshot',
+  'default_delete_before_apply',
+  'extra_backup_when_apply',
+  'max_auto_backup_count',
+  'max_extra_backup_count',
+  'prompt_when_auto_backup',
+] as const satisfies readonly (keyof BackupPreferences)[];
 
 let baseline = structuredClone(DEFAULT_CONFIG) as Config;
 let saves = Promise.resolve(true);
@@ -30,20 +43,22 @@ async function readConfig(libraryOnly: boolean, isCurrent = () => true): Promise
   isCurrent = () => sequence === readSequence && externalIsCurrent();
   isLoading.value = true;
   try {
+    const precedingSaves = saves;
+    if (libraryOnly) await precedingSaves;
     const result = await commands.getLocalConfig();
     if (result.status === 'error') {
       throw new Error(result.error);
     }
     const statuses = await commands.getCurrentDeviceGameStatuses();
     if (statuses.status === 'error') throw new Error(statuses.error);
-    if (!isCurrent()) return false;
-    if (libraryOnly) {
+    if (!isCurrent() || (libraryOnly && precedingSaves !== saves)) return false;
+    if (libraryOnly && generation > 0) {
       const updated = copyConfig(result.data);
       if (isEqual(config.value.favorites, baseline.favorites)) {
         config.value.favorites = result.data.favorites;
         baseline.favorites = updated.favorites;
       }
-      for (const key of Object.keys(updated.settings) as (keyof Config['settings'])[]) {
+      for (const key of sharedSettings) {
         if (
           isEqual(config.value.settings[key], baseline.settings[key]) &&
           !isEqual(updated.settings[key], baseline.settings[key])
@@ -53,14 +68,17 @@ async function readConfig(libraryOnly: boolean, isCurrent = () => true): Promise
         }
       }
       baseline.games = updated.games;
-      baseline.devices = updated.devices;
       // Cloud metadata refresh must not replace local settings being edited.
       config.value.games = shareUnchangedItems(
         config.value.games,
         result.data.games,
         (game) => game.storage_key || game.name
       );
-      if (!isEqual(config.value.devices, result.data.devices)) {
+      if (
+        isEqual(config.value.devices, baseline.devices) &&
+        !isEqual(config.value.devices, result.data.devices)
+      ) {
+        baseline.devices = updated.devices;
         config.value.devices = result.data.devices;
       }
     } else {
@@ -132,5 +150,6 @@ export function useConfig() {
     refreshLibraryConfig,
     saveConfig,
     whenConfigReady,
+    initialConfigLoaded: () => generation > 0,
   };
 }

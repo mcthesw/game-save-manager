@@ -81,6 +81,8 @@ export async function loadCachedCloudLibrary(): Promise<void> {
 export async function refreshCloudLibrary(
   afterMutation = false
 ): Promise<CloudArchiveLibraryView | null> {
+  const { initialConfigLoaded, whenConfigReady } = useConfig();
+  if (!initialConfigLoaded() && !(await whenConfigReady())) return null;
   if (savedConnectionKey() !== connectionKey) clearCloudLibrary();
   if (inFlight) {
     if (!afterMutation) return inFlight;

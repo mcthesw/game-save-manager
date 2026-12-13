@@ -357,6 +357,21 @@ test('background refresh preserves unsaved settings and does not submit configur
     await session.pageA.waitForTimeout(750);
     expect(saves).toBe(0);
     await expect(save).toBeEnabled();
+
+    // The device editor stages a new record in the config before saving it.
+    const device = await hostPost<{ id: string; name: string }>(
+      session.hostA,
+      '/api/v1/get-current-device-info'
+    );
+    const draft = await session.pageA.evaluate(async (device) => {
+      const path = '/src/composables/useConfig.ts';
+      const { config, refreshLibraryConfig } = (await import(path)).useConfig();
+      config.value.devices ??= {};
+      config.value.devices[device.id] = { ...device, name: 'Unsaved device name' };
+      const loaded = await refreshLibraryConfig();
+      return { loaded, name: config.value.devices[device.id]?.name };
+    }, device.data);
+    expect(draft).toEqual({ loaded: true, name: 'Unsaved device name' });
   } catch (error) {
     failed = true;
     throw error;
