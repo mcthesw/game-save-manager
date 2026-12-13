@@ -6,7 +6,6 @@ import {
   type CloudDeviceProfileView,
   type CloudFailure,
   type CloudLibrarySnapshot,
-  type DeletedCloudGameView,
 } from '../api/commands';
 import { events } from '../api/events';
 import { useConfig } from './useConfig';
@@ -14,7 +13,7 @@ import { $t } from '../i18n';
 import { shareUnchangedItems } from '../utils/stableCollections';
 
 const library = shallowRef<CloudArchiveLibraryView | null>(null);
-const deletedGames = shallowRef<DeletedCloudGameView[]>([]);
+const deletedGameCount = ref(0);
 const deviceProfiles = shallowRef<CloudDeviceProfileView[]>([]);
 const lastError = ref<string | null>(null);
 /** Why the latest round could not read the cloud; cleared by the next round that succeeds. */
@@ -34,7 +33,7 @@ function savedConnectionKey() {
 export function clearCloudLibrary() {
   generation += 1;
   library.value = null;
-  deletedGames.value = [];
+  deletedGameCount.value = 0;
   deviceProfiles.value = [];
   lastError.value = null;
   cloudFailure.value = null;
@@ -53,9 +52,7 @@ function applySnapshot(snapshot: CloudLibrarySnapshot) {
     ),
   };
   if (!isEqual(library.value, next)) library.value = next;
-  if (!isEqual(deletedGames.value, snapshot.deleted_games)) {
-    deletedGames.value = snapshot.deleted_games;
-  }
+  deletedGameCount.value = snapshot.deleted_game_count;
   if (!isEqual(deviceProfiles.value, snapshot.device_profiles)) {
     deviceProfiles.value = snapshot.device_profiles;
   }
@@ -141,7 +138,7 @@ export async function cloudReadsPaused(): Promise<boolean> {
 export function useCloudLibrary() {
   return {
     library,
-    deletedGames,
+    deletedGameCount,
     deviceProfiles,
     lastCheckedAt,
     lastError,

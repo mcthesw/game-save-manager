@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { RefreshCw } from '@lucide/vue';
+import { ChevronDown, RefreshCw } from '@lucide/vue';
 
 import { commands, type DeletedCloudGameView } from '../api/commands';
 import { useCloudLibrary } from '../composables/useCloudLibrary';
@@ -11,7 +11,39 @@ const emit = defineEmits<{
   updated: [];
 }>();
 
-const { deletedGames: games } = useCloudLibrary();
+const { deletedGameCount } = useCloudLibrary();
+const games = ref<DeletedCloudGameView[]>([]);
+const loading = ref(false);
+const expanded = ref(false);
+let generation = 0;
+
+function close() {
+  generation++;
+  expanded.value = false;
+  games.value = [];
+  loading.value = false;
+}
+
+watch(deletedGameCount, close, { flush: 'sync' });
+
+async function inspect() {
+  if (expanded.value) return close();
+  const current = ++generation;
+  loading.value = true;
+  try {
+    const result = await commands.getDeletedCloudGames();
+    if (current !== generation) return;
+    if (result.status === 'error') {
+      notifyError($t('sync_settings.archives.load_failed'), result.error);
+      return;
+    }
+    games.value = result.data;
+    expanded.value = true;
+  } finally {
+    if (current === generation) loading.value = false;
+  }
+}
+
 const retrying = ref('');
 
 async function retry(game: DeletedCloudGameView) {
@@ -27,6 +59,7 @@ async function retry(game: DeletedCloudGameView) {
         })
       );
     }
+    close();
     emit('updated');
   } finally {
     retrying.value = '';
@@ -35,12 +68,19 @@ async function retry(game: DeletedCloudGameView) {
 </script>
 
 <template>
-  <section v-if="games.length > 0" class="flex flex-col gap-2">
-    <div>
-      <strong class="text-sm font-medium text-text">{{
-        $t('sync_settings.archives.games.deleted_title')
-      }}</strong>
-    </div>
+  <section v-if="deletedGameCount" class="flex flex-col items-stretch gap-2">
+    <KButton
+      variant="ghost"
+      size="sm"
+      class="self-start"
+      :loading="loading"
+      :aria-expanded="expanded"
+      :disabled="!!retrying"
+      @click="inspect"
+    >
+      <template #icon><ChevronDown :size="14" :class="{ '-rotate-90': !expanded }" /></template>
+      {{ $t('sync_settings.archives.games.deleted_title') }} ({{ deletedGameCount }})
+    </KButton>
     <div
       v-for="game in games"
       :key="game.game_id"

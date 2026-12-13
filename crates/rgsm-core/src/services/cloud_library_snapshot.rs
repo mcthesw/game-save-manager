@@ -3,17 +3,14 @@ use specta::Type;
 
 use crate::cloud_sync::v2::CloudArchiveLibraryView;
 
-use super::{
-    CloudLibraryServiceError, DeletedCloudGameView, ServiceContext,
-    profile_management::CloudDeviceProfileView,
-};
+use super::{CloudLibraryServiceError, ServiceContext, profile_management::CloudDeviceProfileView};
 
-/// Everything the sync pages show about the cloud library. One reconciliation
-/// round produces it, so opening a page never needs its own cloud requests.
+/// Normal refreshes need only the deletion count. Checking leftover archive
+/// directories is reserved for an explicit request to inspect deleted games.
 #[derive(Debug, Clone, Serialize, Type, utoipa::ToSchema)]
 pub struct CloudLibrarySnapshot {
     pub library: CloudArchiveLibraryView,
-    pub deleted_games: Vec<DeletedCloudGameView>,
+    pub deleted_game_count: usize,
     pub device_profiles: Vec<CloudDeviceProfileView>,
 }
 
@@ -24,7 +21,10 @@ impl ServiceContext {
     ) -> Result<CloudLibrarySnapshot, CloudLibraryServiceError> {
         Ok(CloudLibrarySnapshot {
             library: self.cloud_archive_library().await?,
-            deleted_games: self.deleted_cloud_games().await?,
+            deleted_game_count: crate::config::cloud_bootstrap_inputs()?
+                .2
+                .known_deleted_game_ids
+                .len(),
             device_profiles: self.cloud_device_profiles().await?,
         })
     }

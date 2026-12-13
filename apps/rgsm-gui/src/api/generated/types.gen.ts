@@ -352,11 +352,11 @@ export type CloudLibraryJoinReview = {
 };
 
 /**
- * Everything the sync pages show about the cloud library. One reconciliation
- * round produces it, so opening a page never needs its own cloud requests.
+ * Normal refreshes need only the deletion count. Checking leftover archive
+ * directories is reserved for an explicit request to inspect deleted games.
  */
 export type CloudLibrarySnapshot = {
-  deleted_games: Array<DeletedCloudGameView>;
+  deleted_game_count: number;
   device_profiles: Array<CloudDeviceProfileView>;
   library: CloudArchiveLibraryView;
 };

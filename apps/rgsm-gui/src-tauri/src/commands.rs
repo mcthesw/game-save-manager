@@ -951,10 +951,16 @@ pub async fn remove_cloud_device_profile(
 pub async fn get_deleted_cloud_games(
     app_handle: AppHandle,
 ) -> Result<Vec<rgsm_core::services::DeletedCloudGameView>, String> {
-    svc(&app_handle)
-        .deleted_cloud_games()
-        .await
-        .map_err(|error| cloud_error_message(&error))
+    crate::cloud_operation::run(
+        &app_handle,
+        rgsm_core::cloud_sync::v2::with_read_round(async {
+            svc(&app_handle)
+                .deleted_cloud_games()
+                .await
+                .map_err(|error| cloud_error_message(&error))
+        }),
+    )
+    .await
 }
 
 pub async fn permanently_delete_cloud_game(
