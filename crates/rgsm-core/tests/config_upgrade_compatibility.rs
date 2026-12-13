@@ -102,7 +102,7 @@ fn seed_released_save_data(
     let archive_path = game_dir.join(format!("{RELEASED_SNAPSHOT_DATE}.zip"));
     let mut writer = ZipWriter::new(fs::File::create(&archive_path)?);
     if let Some(comment) = shape.archive_comment() {
-        writer.set_comment(comment);
+        writer.set_comment(comment).unwrap();
     }
     writer.start_file(
         shape.archive_entry(),

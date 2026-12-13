@@ -165,15 +165,19 @@ pub(super) fn restore_capture_plan(
         let mut entry = zip
             .by_index(index)
             .map_err(|error| CompressError::Single(error.into()))?;
-        super::portable::validate_relative_name(entry.name().trim_end_matches('/'))?;
+        let name = entry
+            .name()
+            .map_err(|error| CompressError::Single(error.into()))?;
+        super::portable::validate_relative_name(name.trim_end_matches('/'))?;
         if plan.entries.iter().any(|planned| {
-            planned.kind == CaptureSourceKind::Registry && planned.archive_path == entry.name()
+            planned.kind == CaptureSourceKind::Registry && planned.archive_path == name
         }) {
+            let name = name.into_owned();
             let mut bytes = Vec::new();
             entry
                 .read_to_end(&mut bytes)
                 .map_err(|error| CompressError::Single(error.into()))?;
-            super::payload::read_registry_payload(entry.name(), &bytes)?;
+            super::payload::read_registry_payload(&name, &bytes)?;
         } else {
             std::io::copy(&mut entry, &mut std::io::sink())
                 .map_err(|error| CompressError::Single(error.into()))?;
@@ -209,7 +213,17 @@ fn verify_capture_entries(
             }
             CaptureSourceKind::Directory => {
                 let prefix = format!("{}/", entry.archive_path.trim_end_matches('/'));
-                if !zip.file_names().any(|name| name.starts_with(&prefix)) {
+                let mut found = false;
+                for name in zip.file_names() {
+                    if name
+                        .map_err(|error| CompressError::Single(error.into()))?
+                        .starts_with(&prefix)
+                    {
+                        found = true;
+                        break;
+                    }
+                }
+                if !found {
                     return Err(CompressError::Single(BackupFileError::Unexpected(
                         anyhow::anyhow!("capture directory is missing from archive: {prefix}"),
                     )));
@@ -254,7 +268,10 @@ fn restore_directory_capture(
         let mut source = zip
             .by_index(index)
             .map_err(|error| CompressError::Single(error.into()))?;
-        let Some(relative) = source.name().strip_prefix(&prefix) else {
+        let name = source
+            .name()
+            .map_err(|error| CompressError::Single(error.into()))?;
+        let Some(relative) = name.strip_prefix(&prefix) else {
             continue;
         };
         let relative = PathBuf::from(relative);
@@ -377,7 +394,9 @@ mod tests {
         let temp = temp_dir::TempDir::new().unwrap();
         let archive = temp.path().join("legacy-v2.zip");
         let mut writer = zip::ZipWriter::new(std::fs::File::create(&archive).unwrap());
-        writer.set_comment("RGSM_ARCHIVE_V2\n{\"version\":2,\"compression\":\"zip\"}");
+        writer
+            .set_comment("RGSM_ARCHIVE_V2\n{\"version\":2,\"compression\":\"zip\"}")
+            .unwrap();
         let options = zip::write::SimpleFileOptions::default();
         writer.start_file("7/Saved/profile.sav", options).unwrap();
         writer.write_all(b"folder").unwrap();
@@ -404,7 +423,9 @@ mod tests {
         let temp = temp_dir::TempDir::new().unwrap();
         let archive = temp.path().join("ambiguous-v2.zip");
         let mut writer = zip::ZipWriter::new(std::fs::File::create(&archive).unwrap());
-        writer.set_comment("RGSM_ARCHIVE_V2\n{\"version\":2,\"compression\":\"zip\"}");
+        writer
+            .set_comment("RGSM_ARCHIVE_V2\n{\"version\":2,\"compression\":\"zip\"}")
+            .unwrap();
         let options = zip::write::SimpleFileOptions::default();
         writer.start_file("7/a.sav", options).unwrap();
         writer.write_all(b"a").unwrap();
@@ -429,7 +450,9 @@ mod tests {
         let archive = temp.path().join("legacy-v2.zip");
         let target = temp.path().join("Games[Main]").join("Saved");
         let mut writer = zip::ZipWriter::new(fs::File::create(&archive).unwrap());
-        writer.set_comment("RGSM_ARCHIVE_V2\n{\"version\":2,\"compression\":\"zip\"}");
+        writer
+            .set_comment("RGSM_ARCHIVE_V2\n{\"version\":2,\"compression\":\"zip\"}")
+            .unwrap();
         writer
             .start_file(
                 "7/Saved/profile.sav",

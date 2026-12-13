@@ -251,7 +251,8 @@ pub fn compress_to_file(
 
     let file = File::create(zip_path).map_err(|e| CompressError::Single(e.into()))?;
     let mut zip = ZipWriter::new(file);
-    zip.set_comment(meta.to_comment());
+    zip.set_comment(meta.to_comment())
+        .map_err(|error| CompressError::Single(error.into()))?;
 
     let mut compress_errors = Vec::new();
     for save_unit in enabled_save_paths {
@@ -319,7 +320,8 @@ fn write_capture_plan_archive(
     let mut zip = ZipWriter::new(file);
     let mut meta = ArchiveMeta::new_v3(preset);
     meta.source_fingerprint = source_fingerprint;
-    zip.set_comment(meta.to_comment());
+    zip.set_comment(meta.to_comment())
+        .map_err(|error| CompressError::Single(error.into()))?;
 
     for group in &plan.groups {
         append_capture_group(&mut zip, group, preset).map_err(CompressError::Single)?;

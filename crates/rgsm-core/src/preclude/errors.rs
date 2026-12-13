@@ -11,7 +11,7 @@ pub enum BackupFileError {
     #[error("File to backup not exists: {0:#?}")]
     NotExists(PathBuf),
     #[error("Cannot write zip file: {0:#?}")]
-    Zip(#[from] zip::result::ZipError),
+    Zip(#[source] Box<zip::result::ZipError>),
     #[error("Fs_extra error: {0:#?}")]
     Fs(#[from] fs_extra::error::Error),
     #[error("Cannot convert path to string")]
@@ -24,6 +24,12 @@ pub enum BackupFileError {
     PathResolution(#[from] ResolveError),
     #[error(transparent)]
     Unexpected(#[from] anyhow::Error),
+}
+
+impl From<zip::result::ZipError> for BackupFileError {
+    fn from(error: zip::result::ZipError) -> Self {
+        Self::Zip(Box::new(error))
+    }
 }
 
 /// 压缩或解压缩时发生的错误

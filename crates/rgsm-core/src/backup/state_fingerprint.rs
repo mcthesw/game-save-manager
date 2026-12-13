@@ -298,7 +298,12 @@ fn collect_entries_from_zip(
             .by_index(index)
             .map_err(|e| CompressError::Single(e.into()))?;
         let is_dir = zip_file.is_dir();
-        let raw_path = normalize_zip_entry_name(zip_file.name(), is_dir);
+        let raw_path = normalize_zip_entry_name(
+            &zip_file
+                .name()
+                .map_err(|e| CompressError::Single(e.into()))?,
+            is_dir,
+        );
 
         let rel_path = match version.normalize_entry_path(&raw_path) {
             Some(p) => p.to_string(),
