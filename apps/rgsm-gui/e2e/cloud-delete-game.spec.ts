@@ -30,7 +30,18 @@ test('create library then permanently delete game', async ({ browser }) => {
     await connectLibrary(session.pageB);
     expectSharedLibraryHasGame(await readJson(cloudPaths(seeded.cloudRoot).sharedLibrary));
 
+    let inspections = 0;
+    session.pageA.on('request', (request) => {
+      if (request.url().endsWith('/api/v1/get-deleted-cloud-games')) inspections++;
+    });
     await permanentlyDeleteGame(session.pageA);
+    const deleted = session.pageA.getByRole('button', { name: /Permanently deleted Games/ });
+    await expect(deleted).toBeVisible();
+    expect(inspections).toBe(0);
+    await deleted.click();
+    await expect(deleted).toHaveAttribute('aria-expanded', 'true');
+    expect(inspections).toBe(1);
+    await session.pageA.screenshot({ path: test.info().outputPath('deleted-games.png') });
     const library = await readJson(cloudPaths(seeded.cloudRoot).sharedLibrary);
     const games = library.games as Array<{ storage_key?: string }>;
     expect(games.some((game) => game.storage_key === 'Echo Keep')).toBe(false);
