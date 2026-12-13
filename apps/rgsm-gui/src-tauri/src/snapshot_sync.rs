@@ -241,6 +241,12 @@ async fn reconcile_once(
     poll: bool,
     changes: Option<&Changes>,
 ) -> bool {
+    if matches!(
+        rgsm_core::services::v2_snapshot_sync_poll_minutes(),
+        Ok(None)
+    ) {
+        return true;
+    }
     let round = Box::pin(async {
         if let Some(changes) = changes {
             rgsm_core::services::sync_changed_games(cancellation, &changes.games)
@@ -274,7 +280,6 @@ async fn reconcile_once(
             return false;
         }
     };
-    crate::http::emit(app, "cloud-metadata-changed", &true);
     if outcome != Default::default() {
         info!(
             target: "rgsm::cloud::v2_snapshot_sync",
@@ -286,14 +291,17 @@ async fn reconcile_once(
     let service = rgsm_core::services::ServiceContext::new(
         app.state::<crate::hooks::HookPipelineState>().snapshot(),
     );
-    if rgsm_core::services::v2_snapshot_sync_poll_minutes().is_ok_and(|minutes| minutes.is_some())
-        && let Err(error) = crate::remote_progress::refresh(app, &service).await
-    {
+    if let Err(error) = crate::remote_progress::refresh(app, &service).await {
         warn!("Remote progress refresh failed: {error}");
     }
     if let Err(error) = crate::cloud_library_cache::store(app).await {
         warn!("Cloud library state refresh failed: {error}");
+        crate::http::emit(app, "cloud-metadata-changed", &false);
+        return false;
     }
+    // A listener immediately reads the cache. Publish the notification only
+    // once the snapshot for this round is visible to that request.
+    crate::http::emit(app, "cloud-metadata-changed", &true);
     true
 }
 
