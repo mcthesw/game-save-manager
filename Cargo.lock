@@ -5004,7 +5004,7 @@ dependencies = [
 
 [[package]]
 name = "rgsm"
-version = "1.9.1"
+version = "1.9.2"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -5045,14 +5045,14 @@ dependencies = [
 
 [[package]]
 name = "rgsm-cli"
-version = "1.9.1"
+version = "1.9.2"
 dependencies = [
  "rgsm-core",
 ]
 
 [[package]]
 name = "rgsm-core"
-version = "1.9.1"
+version = "1.9.2"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -5103,14 +5103,14 @@ dependencies = [
 
 [[package]]
 name = "rgsm-ffi"
-version = "1.9.1"
+version = "1.9.2"
 dependencies = [
  "rgsm-core",
 ]
 
 [[package]]
 name = "rgsm-tui"
-version = "1.9.1"
+version = "1.9.2"
 dependencies = [
  "rgsm-core",
 ]
