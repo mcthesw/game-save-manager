@@ -105,8 +105,9 @@ async function closeDesktopWindow(browser: Browser, process: DesktopProcess): Pr
     [
       '-NoProfile',
       '-NonInteractive',
-      '-Command',
-      `$process = Get-Process -Id ${pid}; if (-not $process.CloseMainWindow()) { exit 1 }`,
+      '-File',
+      workspacePath('apps', 'rgsm-gui', 'e2e', 'support', 'close-main-window.ps1'),
+      String(pid),
     ],
     { stdio: 'pipe', encoding: 'utf8', windowsHide: true }
   );
