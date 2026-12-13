@@ -54,3 +54,4 @@ pnpm web:typecheck
 - New or updated documentation images must be referenced by repository documentation; PR-only screenshots stay out of the repository.
 - Keep root READMEs focused on users. Put app-specific usage and contributor notes under the relevant app.
 - Keep documentation practical and concise. Mark OpenSpec tasks complete only after implementation and verification.
+- Organize documentation by topic. Describe behavior, design goals and constraints. Keep conversation excerpts, implementation status and review plans out of docs. Reserve release numbers for release notes and compatibility details.

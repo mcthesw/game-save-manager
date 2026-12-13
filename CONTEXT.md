@@ -2,7 +2,7 @@
 
 Game Save Manager helps players preserve, restore, and synchronize game progress across devices.
 
-The [1.9.2 architecture](docs/architecture-1.9.2.md) describes the target behavior for configuration, synchronization and built-in extensions. The rules marked 1.9.2 below are design decisions pending implementation.
+[Configuration and synchronization](docs/configuration-and-sync.md) defines how the application stores settings, reconciles changes and notifies built-in modules.
 
 ## Language
 
@@ -364,15 +364,15 @@ _Avoid_: absolute source path, Save Unit
 - Creating or cutting over a V2 **Cloud Namespace** assigns one **Cloud Library Identity**; joining adopts the existing identity.
 - Ordinary V2 cloud operations require the remote **Cloud Library Identity** to match **Local State**; only explicit reconnection may bind a different identity.
 - A **Game Definition Conflict** concerns portable configuration. A **Cloud Sync Conflict** concerns save progress. Resolving configuration never applies a **Snapshot**.
-- In 1.9.2, concurrent edits with different results for the same **Game** require a confirmed preview. Suggest independent changes together and ask the player to resolve competing edits. Compare each **Save Unit** as a whole by stable ID.
+- Concurrent edits with different results for the same **Game** require a confirmed preview. Suggest independent changes together and ask the player to resolve competing edits. Compare each **Save Unit** as a whole by stable ID.
 - Deferring a **Game Definition Conflict** changes neither the **Shared Library** nor the unresolved local candidate.
 - Concurrent changes to different **Games** may coexist in the **Shared Library**. Identical results require no choice.
-- In 1.9.2, newly discovered cloud **Games** remain unmanaged until the player adds them on that **Device**.
+- Newly discovered cloud **Games** remain unmanaged until the player adds them on that **Device**.
 - Disabling **Game Cloud Sync** changes only the current **Device Profile** and leaves local capture, restore, live save data, the **Game**, every **Snapshot**, and all Archive copies intact.
 - Disabled **Game Cloud Sync**, **Device Visibility**, and **Local Archive Eviction** are independent current-Device choices.
 - Re-enabling **Game Cloud Sync** publishes accumulated Snapshot records and the Device's **Current Position** before the remembered **Sync Mode** resumes.
 - Only **Permanent Shared Game Deletion** removes a **Game** from the **Shared Library**.
-- **Permanent Shared Game Deletion** removes the Game's shared Snapshot graph, every **Current Position**, and the Archive copies covered by that deletion. In 1.9.2, a **Device** receiving a **Game Tombstone** preserves unpublished or uncertain local Archives separately without republishing the Game.
+- **Permanent Shared Game Deletion** removes the Game's shared Snapshot graph, every **Current Position**, and the Archive copies covered by that deletion. A **Device** receiving a **Game Tombstone** preserves unpublished or uncertain local Archives separately without republishing the Game.
 - A **Game Tombstone** outlives deleted Game state and prevents an offline **Device** from restoring it.
 - **Device Visibility** changes presentation without changing **Game Cloud Sync**, **Sync Mode**, or archive availability.
 - A **Device Profile** remembers exactly one **Sync Mode** for each **Game**, including while **Game Cloud Sync** is disabled.
@@ -400,7 +400,8 @@ _Avoid_: absolute source path, Save Unit
 - A **Device Path Variable** may have a different concrete value on every **Device**; a missing value never resolves to another Device's path.
 - A newly created **Snapshot** may enter the **Cloud Manifest** before its Archive uploads; other Devices may see it but cannot download or Apply it until **Cloud Archive** availability is verified.
 - The **Cloud Manifest** may record another Device's last-reported **Local Archive** presence for display, but that record never authorizes or enables a cross-Device transfer.
-- Every **Cloud Manifest** change reads the latest state, applies pure merge rules, writes, reads back, verifies its intended facts, and retries when verification fails; strict atomic cross-Device replacement remains a documented TODO.
+- A routine **Cloud Manifest** change reads the latest state, applies the merge rules, writes once and trusts a successful response. Do not download a newly uploaded **Archive** for verification. Destructive cleanup still requires its deletion checks.
+- Design for one player switching between Devices. Handle offline edits and stale previews. Simultaneous configuration writes can race on providers without conditional writes. See [design goals](docs/configuration-and-sync.md#设计目标).
 - A **Cloud Cutover** moves a shared library to one current **Cloud Namespace**; participating **Devices** must use clients compatible with that namespace.
 - A **Cloud Cutover** activates only after every accepted legacy **Snapshot** either has a verified **Cloud Archive** in the current **Cloud Namespace** or is explicitly known to have no available Archive.
 - Current clients never merge later changes from a **Legacy Cloud Namespace** into the active **Cloud Namespace**.
@@ -453,83 +454,20 @@ _Avoid_: absolute source path, Save Unit
 - A **Snapshot** records one or more **Capture Groups** without storing target-Device configuration.
 - **Apply** relates captured data to the same **Game** and **Save Unit** on its target **Device**, using that Device's current **Game Device Binding**.
 
-## Example dialogue
+## Operational rules
 
-> **Dev:** "When I **Apply** a **Snapshot**, do I restore every path listed on the **Game**?"
-> **Domain expert:** "No — restore the enabled **Save Units** for the current **Device**; other **Device** locations describe the same **Game** elsewhere."
+- A restored **Device Profile** with an unavailable **Local Archive Root** requires a new local folder selection. Keep the Archive records until the player chooses a valid location.
+- **Process Awareness** detects games starting or stopping. Startup reconciliation, **Remote Polling** and manual sync discover remote progress.
+- A Device can see another Device's unpublished Snapshot record but cannot request an upload from it. The Device holding the Archive controls its upload.
+- **Keep Local** uploads the required Archives before committing the merged Catalog. It preserves remote-only Snapshots and the other Devices' positions.
+- **Retention Protection** leaves the original capture type intact. Each live Branch has its own allowance.
 
-> **Dev:** "When the user starts a new **Branch** from a **Snapshot**, what do we store?"
-> **Domain expert:** "Nothing named. A **Branch** is just the parent chain; 'start a new **Branch**' means create a **Snapshot** whose parent is that node. There is no branch name to manage."
-
-> **Dev:** "Is there one global **Current Position** per **Game**?"
-> **Domain expert:** "No — each **Device** has its own **Current Position**. Two **Devices** can sit on different **Snapshots** of the same **Game**."
-
-> **Dev:** "Does downloading another Device's newer Snapshot move my **Current Position**?"
-> **Domain expert:** "No — materialization only makes the archive available; Snapshot creation or an **Apply** moves the current Device's pointer."
-
-> **Dev:** "If a restored **Device Profile** points to an unavailable **Local Archive Root**, should we use the default folder?"
-> **Domain expert:** "No — require the player to select a valid local backup location; an unavailable root does not prove that any Archive was deleted."
-
-> **Dev:** "Should Quick Action notifications stay in **Local State** while hotkeys and process automation live in the **Device Profile**?"
-> **Domain expert:** "No — keep the complete **Quick Action Profile** together because one settings flow and one runtime lifecycle own all of those choices."
-
-> **Dev:** "Which downloaded Snapshot does **Multi-device Sync** Apply when several Devices have heads?"
-> **Domain expert:** "The one the player explicitly selects. Neither ancestry nor timestamps prove that live save data can be overwritten."
-
-> **Dev:** "Can a new Device with no **Current Position** choose the farthest of several remote heads?"
-> **Domain expert:** "No — without a lineage anchor, multiple distinct heads require a **Bootstrap Choice**, regardless of their ancestry."
-
-> **Dev:** "Must the game be installed or have a known process before enabling **Multi-device Sync**?"
-> **Domain expert:** "No — process detection is optional and only required for process-exit capture. Remote Apply is always a player choice."
-
-> **Dev:** "Does detecting that a game started immediately restore remote progress?"
-> **Domain expert:** "No — process start only changes **Process Awareness**. Remote progress is discovered by **Remote Polling**, application-start reconciliation, or an explicit sync, and Apply still passes every safety gate."
-
-> **Dev:** "If this **Device** uses **Manual**, does the player lose access to old cloud snapshots?"
-> **Domain expert:** "No - **Manual** stops background archive transfer, while **On-demand Transfer** remains available."
-
-> **Dev:** "Does enabling **Cloud Backup** or **Multi-device Sync** download every existing **Cloud Archive**?"
-> **Domain expert:** "No — full-history download is a separate explicit **Materialize All** action. Neither mode mirrors remote history."
-
-> **Dev:** "What does **Multi-device Sync** download automatically?"
-> **Domain expert:** "Nothing without a player request. Both cloud presets upload new Archives; Multi-device Sync additionally prompts about other Devices' progress."
-
-> **Dev:** "Does resolving a **Cloud Sync Conflict** need a `Fork` button?"
-> **Domain expert:** "No — parallel progress is already preserved by **Snapshots** and per-Device **Current Position** values in the shared graph. The MVP has no named branch entity or `Fork` action."
-
-> **Dev:** "Is closing the conflict dialog a `Cancelled` resolution?"
-> **Domain expert:** "No — it is **Decide Later**: no domain transition occurs, the conflict stays pending, and no local or remote data changes. Transfer-job cancellation is a separate concept."
-
-> **Dev:** "Does **Keep Local** overwrite the entire cloud history?"
-> **Domain expert:** "No — it chooses this Device's local head, preserves remote-only Snapshots and every other Device head, uploads required Archives first, and commits the merged Catalog last."
-
-> **Dev:** "Does **Accept Remote** only download the cloud archive?"
-> **Domain expert:** "No — it is an explicit guarded Apply. The UI explains the impact, the service protects existing local data, and Current Position moves only after live save data is updated successfully. Use **On-demand Transfer** to download without Applying."
-
-> **Dev:** "If Device A has a Snapshot locally but has not uploaded its Archive, can Device B download it?"
-> **Domain expert:** "No — the **Cloud Manifest** lets B see that the Snapshot exists and that its Cloud Archive is absent, but B never sends an upload task to A. A's own mode, explicit upload, or retry must make it cloud-available first."
-
-> **Dev:** "Can one Device's automatic retention delete only its own copy of a shared **Snapshot**?"
-> **Domain expert:** "No — **Shared Snapshot Retention** produces one global deletion result: the Cloud Archive is removed and every Device removes its Local Archive through the same **Tombstone Node**."
-
-> **Dev:** "Does a completed deletion remove its **Tombstone Node**?"
-> **Domain expert:** "No — the **Pending Tombstone** becomes a smaller permanent **Final Tombstone** so stale Devices still cannot restore the Snapshot."
-
-> **Dev:** "Does keeping an automatic **Snapshot** turn it into a manual Snapshot?"
-> **Domain expert:** "No — **Retention Protection** preserves the Snapshot without rewriting how it was created."
-
-> **Dev:** "If two **Branches** are active, do they compete for one shared retention count?"
-> **Domain expert:** "No — each live Branch keeps its own allowance, and incomparable Branches are never ranked by Device time."
-
-> **Dev:** "When a wildcard in a **Manifest Path Pattern** matches a new save file tomorrow, must the player import the game again?"
-> **Domain expert:** "No — the **Save Unit** keeps the pattern and resolves it again for each backup."
-
-## Flagged ambiguities
+## Terminology
 
 - "backup" is often used casually; use **Snapshot** for a point-in-time saved state and **Cloud Backup** only for the **Sync Mode** that protects Snapshots through cloud storage.
 - "application safety backup" means a local-only **Extra Backup**, not a **Snapshot** and not cloud history.
 - "branch" sounds like a stored, named object (as in Git); here a **Branch** is implicit, derived from **Snapshot** parent pointers. There is no branch entity or branch name.
-- "fork" must not appear as an MVP conflict action; preserving parallel Snapshot lineages does not create a new domain object.
+- "fork" must not appear as a conflict action; preserving parallel Snapshot lineages does not create a new domain object.
 - "cancelled" is ambiguous between dismissing a conflict dialog and stopping an in-flight job; use **Decide Later** for the former and job cancellation for the latter.
 - "use cloud progress" must name the selected progress and disclose that live save data will change; it must not be presented as a simple download.
 - "available" is incomplete without a location and verification source; distinguish Catalog-known, locally verified, and verified Cloud Archive availability.

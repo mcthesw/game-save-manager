@@ -1,10 +1,8 @@
 # Synchronization model
 
-**Scope** — 1.9 baseline. The [1.9.2 design](architecture-1.9.2.md) records pending changes to device adoption, configuration merges, background work and Game removal.
+Local backup, cloud transfer and restoring live game saves are separate operations. The [architecture guide](configuration-and-sync.md) defines how settings are stored and how the coordinator schedules work.
 
-This document records the agreed synchronization behavior. Local backup, cloud transfer, and restoring live game saves remain separate operations.
-
-## User journeys
+## Design goals
 
 ### Occasional archive user
 
@@ -20,13 +18,17 @@ The player keeps automatic local capture enabled for rollback and corruption rec
 
 ### Partially overlapping devices
 
-The player owns multiple Devices, but only some Games overlap. Cloud sync must be enabled independently per Game and Device; one Device must not be forced to synchronize the full Shared Library.
+One player switches between Devices. A client may remain open or stay offline for a long time. Only some Games overlap. Cloud sync must be enabled independently per Game and Device; one Device must not be forced to synchronize the full Shared Library.
 
 Connecting, migrating, or refreshing a cloud library preserves Games that exist only locally, including their save paths and backups. Absence from a cloud directory is not a deletion request. Local-only definitions remain separate from the accepted Shared Library, so ordinary local edits do not publish them or require a working cloud connection.
 
-An existing cloud library connects automatically from saved settings. Equal definitions with the same stable identity need no choice. Different identities remain distinct even when their names match. The 1.9 baseline offers a choice between whole definitions for a conflict.
+An existing cloud library connects automatically from saved settings. Equal definitions with the same stable identity need no choice. Different identities remain distinct even when their names match.
 
-The 1.9.2 target separates discovery from management. A new cloud Game stays in the cloud list until the player adds it on this Device. Concurrent edits to one definition with different results require a merge preview and confirmation. The local candidate stays usable while the choice is pending, unrelated Games continue normally, and resolving a definition never applies a Snapshot to live save files.
+During reconciliation, compare the last accepted values, the local edits and the current Library. A Device with no edits must not overwrite a remote configuration. Serialize writes in one app instance and use a filesystem lock or native conditional writes when available. On other backends, two Devices that read the same version and then write simultaneously can overwrite each other's configuration. Strict cross-Device transactions are outside the scope of this model.
+
+Trust successful routine writes. Reuse the submitted metadata for the rest of the round. Verify Archive integrity locally before upload and on actual download. Never download the uploaded Archive solely to verify the upload. Initialization, migration and destructive operations keep their own checks.
+
+Discovery and management are separate. A new cloud Game stays in the cloud list until the player adds it on this Device. Concurrent edits to one definition with different results require a merge preview and confirmation. The local candidate stays usable while the choice is pending, unrelated Games continue normally, and resolving a definition never applies a Snapshot to live save files.
 
 ## Domain model
 
@@ -50,9 +52,11 @@ Each cloud-enabled Device advertises its own pointer into the shared Snapshot gr
 
 ### Per-Game cloud switch
 
-Cloud sync is either disabled or enabled independently for each Game and Device. Disabled cloud sync performs no cloud I/O for the Game while local capture, restore, live save data, Local Archives, and Extra Backups continue unchanged.
+Cloud sync is either disabled or enabled independently for each Game and Device. Disabling stops automatic transfers on this Device immediately. The next background round publishes the disabled profile and clears the advertised position. Meanwhile, local capture, restore, live save data, Local Archives, and Extra Backups continue unchanged.
 
-Re-enabling immediately publishes accumulated Snapshot records and the Device's Current Position before resuming the remembered cloud preset. It does not itself upload Archive bytes. A failed publication is retried after a later backup or reconnection.
+Re-enabling saves a request on the Device. The coordinator publishes accumulated Snapshot records and the Device's Current Position before resuming the remembered preset. This step does not upload historical Archive bytes. Failed requests survive a restart.
+
+Copying settings from a Device applies only the selected categories once. An explicit selection can enroll additional Games together. The chosen preset defaults to Cloud Backup and applies only to these additions. Existing Games retain their modes. Historical Archives stay remote until requested.
 
 ### Capture policy
 
@@ -147,9 +151,11 @@ Disabling cloud sync, evicting a Local Archive, deleting a Snapshot globally, an
 
 Local Archive eviction and Cloud Archive removal are always available after an explicit consequence prompt; the application does not force a replacement upload or download. The prompt describes the resulting distribution, warns when only another Device's last-reported copy remains, and gives a stronger warning when no known Archive copy will remain. Eviction never removes the Snapshot record or creates a Tombstone.
 
-The synchronization Game overview contains the per-Game cloud switch and is the only surface for Permanent Shared Game Deletion. Disabling cloud sync is an ordinary reversible setting, not a removal action or deletion-dialog choice.
+The Game management page offers local removal only. The synchronization Game overview also offers Permanent Shared Game Deletion. Disabling cloud sync is reversible and preserves local management and all copies.
 
-The Game management page contains no Permanent Shared Game Deletion entry; it is limited to Game configuration and Snapshot-level operations.
+Local edits reuse the device list for the same connection and library. A full refresh reloads device details and head counts. Routine refreshes use the deletion count. Expanding the deleted Games list checks individual cloud directories for remaining Archives. On receiving a permanent deletion from another Device, RGSM preserves unverified local copies in a recovery folder and shows its location under deleted Games.
+
+Removing a Device blocks background publication until the player confirms reconnection on that Device. Reconnection clears only its own removal marker and preserves local-only Games, backups and live saves.
 
 ## Global Snapshot deletion
 
@@ -160,7 +166,7 @@ If the initiating Device's Current Position targets the Snapshot, the confirmati
 Matching positions on other Devices do not block deletion. They are cleared when those Devices observe the Tombstone; each affected Device can select an existing Snapshot or capture its current live save. No remote position automatically falls back to an ancestor.
 
 
-## External precedents
+## Related designs
 
 - [Steam Cloud](https://partner.steamgames.com/doc/features/cloud?l=english) uses global and per-Game enablement without a separate Device-membership lifecycle.
 - [Syncthing](https://docs.syncthing.net/v1.29.0/intro/gui.html) treats pause as retained configuration and local data with synchronization activity stopped.
@@ -172,35 +178,10 @@ Matching positions on other Devices do not block deletion. They are cleared when
 - [Steam Cloud](https://partner.steamgames.com/doc/features/cloud?l=english) uploads changed current saves after play and downloads necessary current saves before play rather than mirroring historical versions.
 - [OneDrive Files On-Demand](https://support.microsoft.com/en-us/office/save-disk-space-with-onedrive-files-on-demand-for-windows-0e6860d3-d9f3-4971-b321-7092438fb38e) separates namespace visibility from byte materialization and keeps full offline availability as a separate intent.
 
-## Confirmed decisions
-
-- Keep the ordinary UI simple; implementation axes may be represented through a small number of presets.
-- Each Game and Device has one cloud-sync switch plus one remembered preset: Manual, Cloud Backup, or Multi-device Sync.
-- Disabling cloud sync performs no cloud I/O but leaves local capture, restore, live save data, and Local Archives unchanged.
-- Re-enabling cloud sync immediately publishes accumulated progress before resuming the remembered preset.
-- Manual mode publishes progress metadata and Current Position but does not automatically upload Archives.
-- The three presets are additive: Manual handles records, Cloud Backup adds automatic upload, and Multi-device Sync adds update prompts. Remote Apply always requires an explicit player choice.
-- No preset automatically downloads all historical Archives; Materialize All is explicit.
-- Device mappings are prerequisites, not modes, and Multi-device Sync never binds to one named Device or fixed head.
-- Local capture automation remains independent from cloud behavior.
-- Unuploaded progress is not a conflict.
-- Different positions on one Branch are compatible forward progress, not a conflict.
-- Only mutually unreachable Device positions constitute true divergence.
-- True divergence does not suspend upload; both branches remain backed up according to the selected preset.
-- The comparison dialog supports both remote updates and divergent progress without treating every update as a conflict.
-- The synchronization Game overview is the only surface for Permanent Shared Game Deletion.
-- Disabling cloud sync is not Stop Managing or a deletion choice.
-- The Game management page contains no Game-level lifecycle deletion entry.
-- The Game overview uses four mutually exclusive current-Device × cloud Archive availability counts; unavailable/unavailable distinguishes another Device's last-reported copy from no known copy.
-- Global Snapshot Deletion moves a matching initiating-Device Current Position to the nearest remaining ancestor, or clears it if none remains. Other Devices' matching positions clear without ancestor fallback; no live save files change.
-- Local and Cloud Archive eviction use consequence warnings rather than requiring a verified replacement copy.
-- Evicting the last known Archive leaves the Snapshot visible but unavailable; it is not Global Snapshot Deletion.
-- Removing a Device blocks ordinary background publication until the player confirms reconnecting on that Device. Reconnecting clears only its own removal marker and preserves local-only Games, backups and live saves.
-
 ## Reliability and upgrade boundary
 
-Keep the model simple and practical: perform useful preflight checks, report failures, and preserve existing cleanup where possible, without promising a transaction across files, metadata and cloud storage. A failed operation may need a retry or player-directed recovery from an existing backup; a new rollback framework is not a release requirement.
+A sync operation can fail after local files or metadata have changed. Report which step failed so the player can retry it or restore a backup. There is no transaction spanning local files, metadata and cloud storage.
 
 Restoring by overwrite keeps unrelated destination files. Delete-before-overwrite removes the selected destination first and therefore removes its extra files. Neither option promises an atomic swap of all save paths.
 
-The compatibility target is official 1.7/1.8 data upgrading to 1.9. Historical 1.7 source fixtures cover its flat archives and single position; the repository has no identified published 1.7 package. The V2 ZIP layout already exists in 1.8 and is not exclusive to a 1.9 beta. Save Unit identity and declared file/folder/registry type survive migration. Historical 1.9 intermediate configurations and direct downgrade to 1.8 do not receive a blanket compatibility promise.
+Migration preserves Save Unit identity and the declared file, folder or registry type. Supported inputs include the flat archives and single position represented by the 1.7 fixtures and the V2 ZIP layout used by 1.8. Compatibility with intermediate 1.9 test builds and direct downgrade to 1.8 is not guaranteed.
