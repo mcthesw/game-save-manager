@@ -373,7 +373,19 @@ impl CloudArchiveMaterializer {
         self.converge_local_tombstones().await?;
         self.ensure_active(game_id).await?;
         let manifest = self.repository().load().await?;
-        let item = manifest_item(&manifest, game_id, snapshot_id, false)?;
+        self.upload_and_publish(&manifest, game_id, snapshot_id, |_| Ok(()))
+            .await?;
+        Ok(())
+    }
+
+    pub(super) async fn upload_and_publish(
+        &self,
+        draft: &CloudManifest,
+        game_id: &str,
+        snapshot_id: &str,
+        publish: impl Fn(&mut CloudManifest) -> Result<(), ManifestError>,
+    ) -> Result<CloudManifest, MaterializationError> {
+        let item = manifest_item(draft, game_id, snapshot_id, false)?;
         let local_path = self.local_path(
             game_id,
             snapshot_id,
@@ -392,45 +404,48 @@ impl CloudArchiveMaterializer {
             .upload_file_streaming(&local_path, &remote_path)
             .await?;
         progress::finish_item();
-        let current_device = self.current_device_id.clone();
-        let final_game_id = game_id.to_string();
-        let manifest_game_id = final_game_id.clone();
-        let snapshot_id = snapshot_id.to_string();
         let published = self
             .repository()
-            .mutate(move |manifest| {
+            .mutate(|manifest| {
+                publish(manifest)?;
                 let game = manifest
                     .games
-                    .get_mut(&manifest_game_id)
-                    .ok_or_else(|| ManifestError::MissingGame(manifest_game_id.clone()))?;
+                    .get_mut(game_id)
+                    .ok_or_else(|| ManifestError::MissingGame(game_id.to_string()))?;
                 let node = game
                     .snapshots
-                    .get_mut(&snapshot_id)
-                    .ok_or_else(|| ManifestError::MissingSnapshot(snapshot_id.clone()))?;
+                    .get_mut(snapshot_id)
+                    .ok_or_else(|| ManifestError::MissingSnapshot(snapshot_id.to_string()))?;
                 let SnapshotState::Live(live) = &mut node.state else {
-                    return Err(ManifestError::ExpectedLive(snapshot_id.clone()));
+                    return Err(ManifestError::ExpectedLive(snapshot_id.to_string()));
                 };
                 if live.integrity.as_ref() != Some(&item.integrity) {
-                    return Err(ManifestError::InvalidIntegrity(snapshot_id.clone()));
+                    return Err(ManifestError::InvalidIntegrity(snapshot_id.to_string()));
                 }
                 live.cloud_archive_verified = true;
                 live.cloud_evicted = false;
-                game.report_local_archive(current_device.clone(), snapshot_id.clone(), true);
+                game.report_local_archive(
+                    self.current_device_id.clone(),
+                    snapshot_id.to_string(),
+                    true,
+                );
                 Ok(())
             })
             .await;
         // A deletion can land while the Archive uploads; either guard below
         // must remove the orphan the deletion's purge could no longer see.
         let outcome = match published {
-            Ok(_) => self.ensure_active_fresh(&final_game_id).await,
+            Ok(manifest) => self.ensure_active_fresh(game_id).await.map(|()| manifest),
             Err(ManifestRepositoryError::DeletedGame(game)) => Err(
                 MaterializationError::DeletionRegistry(DeletionRegistryError::GameDeleted(game)),
             ),
-            Err(ManifestRepositoryError::Manifest(ManifestError::ExpectedLive(id))) => {
+            Err(ManifestRepositoryError::Manifest(
+                ManifestError::ExpectedLive(id) | ManifestError::TombstoneResurrection(id),
+            )) if id == snapshot_id => {
                 if let Ok(fresh) = self.repository().load_fresh().await
                     && fresh
                         .games
-                        .get(&final_game_id)
+                        .get(game_id)
                         .and_then(|game| game.snapshots.get(&id))
                         .is_some_and(|node| !node.state.is_live())
                 {
@@ -445,19 +460,18 @@ impl CloudArchiveMaterializer {
             }
             Err(error) => return Err(error.into()),
         };
-        if let Err(error) = outcome {
-            if matches!(
-                &error,
-                MaterializationError::DeletionRegistry(DeletionRegistryError::GameDeleted(_))
-            ) {
-                self.operator
-                    .delete(&remote_path)
-                    .await
-                    .map_err(BackendError::from)?;
-            }
-            return Err(error);
+        if matches!(
+            &outcome,
+            Err(MaterializationError::DeletionRegistry(
+                DeletionRegistryError::GameDeleted(_)
+            ))
+        ) {
+            self.operator
+                .delete(&remote_path)
+                .await
+                .map_err(BackendError::from)?;
         }
-        Ok(())
+        outcome
     }
 
     pub async fn download(

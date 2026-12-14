@@ -175,9 +175,23 @@ impl SnapshotSyncCoordinator {
             self.publish_current_head(game_id, local).await?;
             manifest = self.repository().load().await?;
         } else {
+            // Commit the first new archive with its metadata. A backlog still
+            // checkpoints each transfer so one failure cannot replay the batch.
+            let upload = order.iter().find(|snapshot| {
+                policy.upload_new_archives
+                    && manifest.revision >= activation_revision
+                    && !local_baseline.contains(&snapshot.date)
+                    && self.local_path(game_id, snapshot).is_file()
+            });
             manifest = self
-                .publish_local_nodes(game_id, &nodes, Some(local))
+                .publish_local_nodes(
+                    game_id,
+                    &nodes,
+                    Some(local),
+                    upload.map(|snapshot| (manifest, snapshot.date.as_str())),
+                )
                 .await?;
+            outcome.uploaded = usize::from(upload.is_some());
         }
         if policy.upload_new_archives {
             let upload_ids = manifest
@@ -396,7 +410,7 @@ impl SnapshotSyncCoordinator {
         snapshot: &Snapshot,
         inherited_revision: Option<u64>,
     ) -> Result<(), SnapshotSyncError> {
-        self.publish_local_nodes(game_id, &[(snapshot, inherited_revision)], None)
+        self.publish_local_nodes(game_id, &[(snapshot, inherited_revision)], None, None)
             .await?;
         Ok(())
     }
@@ -404,55 +418,60 @@ impl SnapshotSyncCoordinator {
     /// Publish Snapshot nodes, and this Device's head when `head_of` is given,
     /// in one Manifest write. Every write costs a fresh read of the Manifest
     /// and the deletion registry, so a round writes once instead of per node.
-    pub(crate) async fn publish_local_nodes(
+    async fn publish_local_nodes(
         &self,
         game_id: &str,
         nodes: &[(&Snapshot, Option<u64>)],
         head_of: Option<&GameSnapshots>,
+        upload: Option<(CloudManifest, &str)>,
     ) -> Result<CloudManifest, SnapshotSyncError> {
         self.ensure_active_or_converge_deleted_game(game_id).await?;
         let mut prepared = Vec::with_capacity(nodes.len());
         for (snapshot, inherited_revision) in nodes {
             let integrity = self.local_integrity(game_id, snapshot).await?;
-            prepared.push(((*snapshot).clone(), integrity, *inherited_revision));
+            prepared.push((*snapshot, integrity, *inherited_revision));
         }
-        let head = head_of.map(|local| local.head_for_device(&self.current_device_id).cloned());
-        let game_id = game_id.to_string();
-        let cleanup_game_id = game_id.clone();
-        let current_device_id = self.current_device_id.clone();
-        let manifest = self
-            .repository()
-            .mutate(move |manifest| {
-                for (snapshot, integrity, inherited_revision) in &prepared {
-                    let catalog_revision =
-                        inherited_revision.unwrap_or(manifest.revision.checked_add(1).ok_or_else(
-                            || ManifestError::SnapshotContentConflict(snapshot.date.clone()),
-                        )?);
-                    let game = manifest.game_mut(&game_id);
-                    if let Some(existing) = game.snapshots.get_mut(&snapshot.date) {
-                        merge_local_snapshot(existing, snapshot, integrity.clone())?;
-                    } else {
-                        let mut node = SnapshotNode::from_snapshot(snapshot, integrity.clone());
-                        node.catalog_revision = catalog_revision;
-                        game.upsert_live(node)?;
-                    }
-                    game.report_local_archive(
-                        current_device_id.clone(),
-                        snapshot.date.clone(),
-                        integrity.is_some(),
-                    );
+        let publish = |manifest: &mut CloudManifest| {
+            for (snapshot, integrity, inherited_revision) in &prepared {
+                let catalog_revision =
+                    inherited_revision.unwrap_or(manifest.revision.checked_add(1).ok_or_else(
+                        || ManifestError::SnapshotContentConflict(snapshot.date.clone()),
+                    )?);
+                let game = manifest.game_mut(game_id);
+                if let Some(existing) = game.snapshots.get_mut(&snapshot.date) {
+                    merge_local_snapshot(existing, snapshot, integrity.clone())?;
+                } else {
+                    let mut node = SnapshotNode::from_snapshot(snapshot, integrity.clone());
+                    node.catalog_revision = catalog_revision;
+                    game.upsert_live(node)?;
                 }
-                if let Some(head) = &head {
-                    advertise_head(
-                        manifest.game_mut(&game_id),
-                        &current_device_id,
-                        head.as_ref(),
-                    );
-                }
-                Ok(())
-            })
-            .await?;
-        self.ensure_active_or_converge_deleted_game_after_write(&cleanup_game_id)
+                game.report_local_archive(
+                    self.current_device_id.clone(),
+                    snapshot.date.clone(),
+                    integrity.is_some(),
+                );
+            }
+            if let Some(local) = head_of {
+                advertise_head(
+                    manifest.game_mut(game_id),
+                    &self.current_device_id,
+                    local.head_for_device(&self.current_device_id),
+                );
+            }
+            Ok(())
+        };
+        if let Some((mut draft, id)) = upload {
+            // Validate before sending bytes, then replay against the latest
+            // manifest after the transfer, preserving other devices' edits.
+            publish(&mut draft)?;
+            draft.validate()?;
+            return Ok(self
+                .materializer
+                .upload_and_publish(&draft, game_id, id, publish)
+                .await?);
+        }
+        let manifest = self.repository().mutate(publish).await?;
+        self.ensure_active_or_converge_deleted_game_after_write(game_id)
             .await?;
         Ok(manifest)
     }
@@ -463,55 +482,38 @@ impl SnapshotSyncCoordinator {
         snapshot: &Snapshot,
         local: &GameSnapshots,
     ) -> Result<(), SnapshotSyncError> {
+        self.converge_local_tombstones().await?;
         let manifest = self.repository().load().await?;
-        if manifest
+        let mut known: BTreeSet<_> = manifest
             .games
             .get(game_id)
-            .and_then(|game| game.snapshots.get(&snapshot.date))
-            .is_some()
-        {
-            self.ensure_active_or_converge_deleted_game(game_id).await?;
-            let integrity = self.local_integrity(game_id, snapshot).await?;
-            // Uploading a copy can fill unknown identity metadata, but it is
-            // not a request to replace the current shared description.
-            self.repository()
-                .mutate(|manifest| {
-                    let existing = manifest
-                        .games
-                        .get_mut(game_id)
-                        .and_then(|game| game.snapshots.get_mut(&snapshot.date))
-                        .ok_or_else(|| ManifestError::MissingSnapshot(snapshot.date.clone()))?;
-                    merge_local_snapshot(existing, snapshot, integrity.clone())
-                })
-                .await?;
-            self.materializer.upload(game_id, &snapshot.date).await?;
+            .map(|game| game.snapshots.keys().cloned().collect())
+            .unwrap_or_default();
+        let mut order = Vec::new();
+        if known.contains(&snapshot.date) {
+            order.push(snapshot.clone());
         } else {
-            let mut visiting = HashSet::new();
-            let mut emitted = manifest
-                .games
-                .get(game_id)
-                .map(|game| game.snapshots.keys().cloned().collect())
-                .unwrap_or_default();
             let snapshots = local
                 .backups
                 .iter()
                 .map(|item| (item.date.clone(), item))
                 .collect();
-            let mut order = Vec::new();
             visit_snapshot(
                 &snapshot.date,
                 &snapshots,
-                &mut visiting,
-                &mut emitted,
+                &mut HashSet::new(),
+                &mut known,
                 &mut order,
             )?;
-            let nodes: Vec<_> = order.iter().map(|ancestor| (ancestor, None)).collect();
-            self.publish_local_nodes(game_id, &nodes, Some(local))
-                .await?;
-            self.materializer.upload(game_id, &snapshot.date).await?;
-            return Ok(());
         }
-        self.publish_current_head(game_id, local).await?;
+        let nodes: Vec<_> = order.iter().map(|item| (item, None)).collect();
+        self.publish_local_nodes(
+            game_id,
+            &nodes,
+            Some(local),
+            Some((manifest, &snapshot.date)),
+        )
+        .await?;
         Ok(())
     }
 
@@ -888,6 +890,10 @@ mod tests {
             }
         );
         let stored = coordinator.repository().load().await.unwrap();
+        assert_eq!(
+            stored.revision, 6,
+            "publish the new archive and head together"
+        );
         let game = &stored.games["game"];
         assert_eq!(game.snapshots["baseline"].catalog_revision, 5);
         assert!(!matches!(
@@ -1069,7 +1075,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn unpublished_local_snapshot_can_be_uploaded_after_publish() {
+    async fn interrupted_publication_retries_the_same_archive_from_local_history() {
         let operator = crate::cloud_sync::v2::test_support::seeded_memory_operator().await;
         let root = temp_dir::TempDir::new().unwrap();
         let archive_root = root.path().join("pc");
@@ -1096,27 +1102,46 @@ mod tests {
         let snapshot = snapshot("new", None);
         local.backups.push(snapshot.clone());
 
-        coordinator
-            .upload_local_snapshot("game", &snapshot, &local)
+        let key = cloud_archive_path("game", "new", ArchiveFormat::Zip, None).unwrap();
+        // The plan is readable, but the fresh read needed to commit is unavailable.
+        crate::cloud_sync::v2::with_read_round(async {
+            coordinator.repository().load().await.unwrap();
+            operator.delete(CLOUD_MANIFEST_PATH).await.unwrap();
+            coordinator
+                .upload_local_snapshot("game", &snapshot, &local)
+                .await
+                .unwrap_err();
+            assert_eq!(operator.read(&key).await.unwrap().to_vec(), b"new");
+            assert!(!operator.exists(CLOUD_MANIFEST_PATH).await.unwrap());
+        })
+        .await;
+
+        write_manifest(&operator, &manifest).await;
+        let resumed = coordinator
+            .reconcile_game(
+                "game",
+                &local,
+                0,
+                &BTreeSet::new(),
+                &CancellationToken::new(),
+            )
             .await
             .unwrap();
+        assert_eq!(resumed.uploaded, 1);
 
         let stored = coordinator.repository().load().await.unwrap();
+        assert_eq!(stored.revision, 1);
+        assert_eq!(stored.games["game"].snapshots.len(), 1);
         let SnapshotState::Live(live) = &stored.games["game"].snapshots["new"].state else {
             panic!("snapshot should be published live");
         };
         assert!(live.cloud_archive_verified);
         assert!(stored.games["game"].local_archives["pc"].contains("new"));
-        assert!(
-            operator
-                .exists(&cloud_archive_path("game", "new", ArchiveFormat::Zip, None).unwrap())
-                .await
-                .unwrap()
-        );
+        assert_eq!(operator.read(&key).await.unwrap().to_vec(), b"new");
     }
 
     #[tokio::test]
-    async fn upload_publishes_missing_ancestors_before_selected_snapshot() {
+    async fn upload_publishes_missing_ancestors_with_selected_snapshot() {
         let operator = crate::cloud_sync::v2::test_support::seeded_memory_operator().await;
         let root = temp_dir::TempDir::new().unwrap();
         let archive_root = root.path().join("pc");
@@ -1163,8 +1188,8 @@ mod tests {
         assert_eq!(game.snapshots["child"].parent.as_deref(), Some("root"));
         assert_eq!(game.device_heads["pc"], "child");
         assert_eq!(
-            stored.revision, 2,
-            "ancestors, nodes and head share one write; verifying the upload is the other"
+            stored.revision, 1,
+            "publish ancestors, head and the uploaded archive together"
         );
         let SnapshotState::Live(child_live) = &game.snapshots["child"].state else {
             panic!("child should be live");
