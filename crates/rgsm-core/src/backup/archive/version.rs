@@ -4,6 +4,8 @@
 //! (timestamp interpretation, entry layout). [`ArchiveMeta`] stores extensible metadata
 //! as JSON in the comment body for V2+ archives.
 
+use std::borrow::Cow;
+
 use serde::{Deserialize, Serialize};
 
 #[cfg(test)]
@@ -39,6 +41,15 @@ pub enum ArchiveVersion {
 }
 
 impl ArchiveVersion {
+    /// Older Windows writers mixed '/' directory entries with '\' file paths.
+    pub(super) fn zip_entry_name(self, name: Cow<'_, str>) -> Cow<'_, str> {
+        if matches!(self, Self::Legacy | Self::V1) && name.contains('\\') {
+            name.replace('\\', "/").into()
+        } else {
+            name
+        }
+    }
+
     /// Detect archive version from the ZIP comment bytes.
     pub fn from_comment(comment: &[u8]) -> Self {
         let s = match std::str::from_utf8(comment) {

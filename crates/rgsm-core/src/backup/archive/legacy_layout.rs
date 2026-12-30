@@ -38,8 +38,9 @@ pub(super) fn read_flat_zip_manifest(
     let read = || -> Result<_, ArchiveMigrationError> {
         let mut zip = zip::ZipArchive::new(fs::File::open(archive)?)
             .map_err(|error| ArchiveMigrationError::Invalid(error.to_string()))?;
+        let version = super::ArchiveVersion::from_comment(zip.comment());
         let mut entries = BTreeMap::new();
-        let mut seen = BTreeSet::new();
+        let mut seen = BTreeMap::new();
         for index in 0..zip.len() {
             let entry = zip
                 .by_index(index)
@@ -47,9 +48,10 @@ pub(super) fn read_flat_zip_manifest(
             let name = entry
                 .name()
                 .map_err(|error| ArchiveMigrationError::Invalid(error.to_string()))?;
-            let name = name.trim_end_matches('/');
+            let name = version.zip_entry_name(name);
+            let name = name.strip_suffix('/').unwrap_or(&name);
             super::portable::validate_relative_name(name)?;
-            if !seen.insert(name.to_string()) {
+            if seen.insert(name.to_lowercase(), entry.is_dir()).is_some() {
                 return Err(ArchiveMigrationError::Invalid("duplicate entry".into()));
             }
             let mut parts = name.split('/');
@@ -58,6 +60,17 @@ pub(super) fn read_flat_zip_manifest(
             if entries
                 .insert(root, directory)
                 .is_some_and(|previous| previous != directory)
+            {
+                return Err(ArchiveMigrationError::Invalid(
+                    "conflicting archive entries".into(),
+                ));
+            }
+        }
+        // A file cannot also be an implicit parent, regardless of ZIP order.
+        for name in seen.keys() {
+            if name
+                .match_indices('/')
+                .any(|(i, _)| seen.get(&name[..i]) == Some(&false))
             {
                 return Err(ArchiveMigrationError::Invalid(
                     "conflicting archive entries".into(),

@@ -158,7 +158,7 @@ pub(super) fn restore_capture_plan(
     let mut zip =
         zip::ZipArchive::new(file).map_err(|error| CompressError::Single(error.into()))?;
     let version = ArchiveVersion::from_comment(zip.comment());
-    verify_capture_entries(&mut zip, plan)?;
+    verify_capture_entries(&mut zip, plan, version)?;
     // Validate the compressed payload before replacing any live files. Merely
     // finding names in the ZIP directory does not establish that its data reads.
     for index in 0..zip.len() {
@@ -168,6 +168,7 @@ pub(super) fn restore_capture_plan(
         let name = entry
             .name()
             .map_err(|error| CompressError::Single(error.into()))?;
+        let name = version.zip_entry_name(name);
         super::portable::validate_relative_name(name.trim_end_matches('/'))?;
         if plan.entries.iter().any(|planned| {
             planned.kind == CaptureSourceKind::Registry && planned.archive_path == name
@@ -204,6 +205,7 @@ pub(super) fn restore_capture_plan(
 fn verify_capture_entries(
     zip: &mut zip::ZipArchive<File>,
     plan: &RestorePlan,
+    version: ArchiveVersion,
 ) -> Result<(), CompressError> {
     for entry in &plan.entries {
         match entry.kind {
@@ -215,10 +217,8 @@ fn verify_capture_entries(
                 let prefix = format!("{}/", entry.archive_path.trim_end_matches('/'));
                 let mut found = false;
                 for name in zip.file_names() {
-                    if name
-                        .map_err(|error| CompressError::Single(error.into()))?
-                        .starts_with(&prefix)
-                    {
+                    let name = name.map_err(|error| CompressError::Single(error.into()))?;
+                    if version.zip_entry_name(name).starts_with(&prefix) {
                         found = true;
                         break;
                     }
@@ -271,6 +271,7 @@ fn restore_directory_capture(
         let name = source
             .name()
             .map_err(|error| CompressError::Single(error.into()))?;
+        let name = version.zip_entry_name(name);
         let Some(relative) = name.strip_prefix(&prefix) else {
             continue;
         };
